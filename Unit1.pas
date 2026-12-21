@@ -1,7 +1,7 @@
 // ******************************************************************************
-// System : JSON Viewer
-// Module : Base unit
-// Purpose: Handle JSON document editing and display
+// System : Configurator
+// Module : Shopreme
+// Purpose: Modify Shopreme configuration for HHT
 // Author : Shaun (Bill) Henderson, 2026
 // ******************************************************************************
 unit Unit1;
@@ -11,10 +11,11 @@ interface
 uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Classes,
   System.Generics.Collections, System.JSON, System.IOUtils, System.UITypes,
+  System.Zip,
   JsonEditorModel,
   Vcl.Graphics,
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.Menus, Vcl.StdCtrls,
-  Vcl.ExtCtrls, Vcl.ComCtrls;
+  Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.Imaging.pngimage;
 
 type
   TForm1 = class(TForm)
@@ -22,6 +23,11 @@ type
     mnuFile: TMenuItem;
     mnuOpen: TMenuItem;
     mnuSave: TMenuItem;
+    tvAppStyleConfig: TTreeView;
+    tvUnlockStation: TTreeView;
+    ListBox1: TListBox;
+    Image1: TImage;
+    Button1: TButton;
     Label1: TLabel;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
@@ -32,9 +38,12 @@ type
     procedure AddArrayItemClick(Sender: TObject);
     procedure DeleteArrayItemClick(Sender: TObject);
     procedure TreeViewMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure TreeViewEnter(Sender: TObject);
     procedure TreeViewCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode;
       State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure PopupMenuPopup(Sender: TObject);
+    procedure ListBox1Click(Sender: TObject);
+    procedure LoadNewClick(Sender: TObject);
   private
     FTreeView: TTreeView;
     FLoadingPanel: TPanel;
@@ -48,9 +57,23 @@ type
     FEditorRoot: TJsonEditorNode;
     FJsonDocument: TJSONValue;
     FCurrentFile: string;
+    FAppStyleEditorRoot: TJsonEditorNode;
+    FAppStyleJsonDocument: TJSONValue;
+    FAppStyleCurrentFile: string;
+    FUnlockStationEditorRoot: TJsonEditorNode;
+    FUnlockStationJsonDocument: TJSONValue;
+    FUnlockStationCurrentFile: string;
+    FWorkingDirectory: string;
+    FArchiveFile: string;
     FTotalTreeNodes: Int64;
     FBuiltTreeNodes: Int64;
+    procedure ActivateTreeView(ATreeView: TTreeView);
+    procedure StoreActiveEditor;
     procedure ClearEditor(AFreeDataInBackground: Boolean = False);
+    procedure UpdateCaption;
+    procedure LoadWorkspace(const ADirectory: string);
+    procedure SaveWorkspaceFiles;
+    procedure PopulateImageList(const ADirectory: string);
     function CountTreeNodes(ANode: TJsonEditorNode): Int64;
     procedure BuildTreeNode(ANode: TJsonEditorNode; AParent: TTreeNode);
     function FindNode(ANode: TJsonEditorNode; const AText: string; ASearchKeys: Boolean): TJsonEditorNode;
@@ -77,23 +100,31 @@ var
   MenuItem: TMenuItem;
   EditMenu: TMenuItem;
 begin
-  Caption := 'JSON Viewer';
+  Caption := 'Shopreme configurator';
   Position := poScreenCenter;
   ClientWidth := 960;
   ClientHeight := 680;
 
-  FTreeView := TTreeView.Create(Self);
-  FTreeView.Parent := Self;
-  FTreeView.Align := alClient;
-  FTreeView.ReadOnly := True;
-  FTreeView.HideSelection := False;
-  FTreeView.Indent := 20;
-  FTreeView.ShowButtons := True;
-  FTreeView.ShowLines := True;
-  FTreeView.ShowRoot := True;
-  FTreeView.OnMouseDown := TreeViewMouseDown;
-  FTreeView.OnCustomDrawItem := TreeViewCustomDrawItem;
-  FTreeView.OnDblClick := EditValueClick;
+  FTreeView := tvUnlockStation;
+  tvUnlockStation.ReadOnly := True;
+  tvUnlockStation.HideSelection := False;
+  tvUnlockStation.ShowButtons := True;
+  tvUnlockStation.ShowLines := True;
+  tvUnlockStation.ShowRoot := True;
+  tvUnlockStation.OnEnter := TreeViewEnter;
+  tvUnlockStation.OnMouseDown := TreeViewMouseDown;
+  tvUnlockStation.OnCustomDrawItem := TreeViewCustomDrawItem;
+  tvUnlockStation.OnDblClick := EditValueClick;
+
+  tvAppStyleConfig.ReadOnly := True;
+  tvAppStyleConfig.HideSelection := False;
+  tvAppStyleConfig.ShowButtons := True;
+  tvAppStyleConfig.ShowLines := True;
+  tvAppStyleConfig.ShowRoot := True;
+  tvAppStyleConfig.OnEnter := TreeViewEnter;
+  tvAppStyleConfig.OnMouseDown := TreeViewMouseDown;
+  tvAppStyleConfig.OnCustomDrawItem := TreeViewCustomDrawItem;
+  tvAppStyleConfig.OnDblClick := EditValueClick;
 
   EditMenu := TMenuItem.Create(MainMenu1);
   EditMenu.Caption := '&Edit';
@@ -108,7 +139,8 @@ begin
 
   FPopupMenu := TPopupMenu.Create(Self);
   FPopupMenu.OnPopup := PopupMenuPopup;
-  FTreeView.PopupMenu := FPopupMenu;
+  tvUnlockStation.PopupMenu := FPopupMenu;
+  tvAppStyleConfig.PopupMenu := FPopupMenu;
 
   FEditValueMenuItem := TMenuItem.Create(FPopupMenu);
   FEditValueMenuItem.Caption := 'Edit value...';
@@ -151,11 +183,31 @@ begin
   FLoadingProgress.Min := 0;
   FLoadingProgress.Max := 100;
   FLoadingProgress.Visible := False;
+
+  tvAppStyleConfig.Items.Clear;
+  tvUnlockStation.Items.Clear;
+  ListBox1.Items.Clear;
+  ListBox1.Sorted := True;
+  ListBox1.OnClick := ListBox1Click;
+  Button1.OnClick := LoadNewClick;
+  Image1.Picture.Graphic := nil;
+  Label1.Caption := '';
+
+  FWorkingDirectory := TPath.Combine(TPath.GetTempPath,
+    'Shopreme-configurator-' + TPath.GetRandomFileName);
+  TDirectory.CreateDirectory(FWorkingDirectory);
 end;
 
 procedure TForm1.FormDestroy(Sender: TObject);
 begin
-  // Process exit reclaims large editor graphs faster than recursive destruction.
+  if FWorkingDirectory <> '' then
+    try
+      TDirectory.Delete(FWorkingDirectory, True);
+    except
+      on E: Exception do
+        MessageDlg('Could not remove the temporary workspace:' +
+          sLineBreak + E.Message, mtWarning, [mbOK], 0);
+    end;
 end;
 
 procedure TForm1.ClearEditor(AFreeDataInBackground: Boolean);
@@ -164,6 +216,7 @@ var
   OldJsonDocument: TJSONValue;
   CleanupThread: TThread;
 begin
+  StoreActiveEditor;
   FTreeView.Items.BeginUpdate;
   try
     FTreeView.Items.Clear;
@@ -178,7 +231,8 @@ begin
   OldJsonDocument := FJsonDocument;
   FJsonDocument := nil;
   FCurrentFile := '';
-  Caption := 'JSON Viewer';
+  UpdateCaption;
+  StoreActiveEditor;
 
   if AFreeDataInBackground and
     ((OldEditorRoot <> nil) or (OldJsonDocument <> nil)) then
@@ -196,6 +250,7 @@ begin
         CleanupThread.Free;
         raise;
       end;
+
     except
       OldEditorRoot.Free;
       OldJsonDocument.Free;
@@ -206,6 +261,211 @@ begin
   begin
     OldEditorRoot.Free;
     OldJsonDocument.Free;
+  end;
+end;
+
+procedure TForm1.StoreActiveEditor;
+begin
+  if FTreeView = tvAppStyleConfig then
+  begin
+    FAppStyleEditorRoot := FEditorRoot;
+    FAppStyleJsonDocument := FJsonDocument;
+    FAppStyleCurrentFile := FCurrentFile;
+  end
+  else if FTreeView = tvUnlockStation then
+  begin
+    FUnlockStationEditorRoot := FEditorRoot;
+    FUnlockStationJsonDocument := FJsonDocument;
+    FUnlockStationCurrentFile := FCurrentFile;
+  end;
+end;
+
+procedure TForm1.ActivateTreeView(ATreeView: TTreeView);
+begin
+  if (ATreeView = nil) or (ATreeView = FTreeView) then
+    Exit;
+
+  StoreActiveEditor;
+  FTreeView := ATreeView;
+  if FTreeView = tvAppStyleConfig then
+  begin
+    FEditorRoot := FAppStyleEditorRoot;
+    FJsonDocument := FAppStyleJsonDocument;
+    FCurrentFile := FAppStyleCurrentFile;
+    FAppStyleEditorRoot := nil;
+    FAppStyleJsonDocument := nil;
+    FAppStyleCurrentFile := '';
+  end
+  else if FTreeView = tvUnlockStation then
+  begin
+    FEditorRoot := FUnlockStationEditorRoot;
+    FJsonDocument := FUnlockStationJsonDocument;
+    FCurrentFile := FUnlockStationCurrentFile;
+    FUnlockStationEditorRoot := nil;
+    FUnlockStationJsonDocument := nil;
+    FUnlockStationCurrentFile := '';
+  end;
+
+  FFindMenuItem.Enabled := FEditorRoot <> nil;
+  UpdateCaption;
+end;
+
+procedure TForm1.UpdateCaption;
+begin
+  if FArchiveFile <> '' then
+    Caption := 'Shopreme configurator - ' + ExtractFileName(FArchiveFile)
+  else
+    Caption := 'Shopreme configurator';
+end;
+
+procedure TForm1.PopulateImageList(const ADirectory: string);
+var
+  FileName: string;
+  RelativeName: string;
+begin
+  ListBox1.Items.BeginUpdate;
+  try
+    ListBox1.Clear;
+    for FileName in TDirectory.GetFiles(ADirectory, '*.png',
+      TSearchOption.soAllDirectories) do
+    begin
+      RelativeName := ExtractRelativePath(
+        IncludeTrailingPathDelimiter(ExpandFileName(ADirectory)),
+        ExpandFileName(FileName));
+      ListBox1.Items.Add(RelativeName);
+    end;
+  finally
+    ListBox1.Items.EndUpdate;
+  end;
+
+  Image1.Picture.Graphic := nil;
+  Label1.Caption := '';
+end;
+
+procedure TForm1.ListBox1Click(Sender: TObject);
+var
+  ImageFile: string;
+begin
+  if (ListBox1.ItemIndex < 0) or (FWorkingDirectory = '') then
+    Exit;
+
+  ImageFile := TPath.Combine(FWorkingDirectory,
+    ListBox1.Items[ListBox1.ItemIndex]);
+  Image1.Picture.Graphic := nil;
+  Label1.Caption := '';
+  try
+    Image1.Picture.LoadFromFile(ImageFile);
+    if Image1.Picture.Graphic <> nil then
+      Label1.Caption := Format('Width: %dpx Height: %dpx',
+        [Image1.Picture.Width, Image1.Picture.Height]);
+  except
+    on E: Exception do
+      MessageDlg('Could not load the selected PNG:' + sLineBreak +
+        E.Message, mtError, [mbOK], 0);
+  end;
+end;
+
+procedure TForm1.LoadNewClick(Sender: TObject);
+var
+  Dialog: TOpenDialog;
+  PNG: TPNGImage;
+  DestinationFile: string;
+begin
+  if ListBox1.ItemIndex < 0 then
+  begin
+    MessageDlg('Select an image to replace.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+
+  if FWorkingDirectory = '' then
+  begin
+    MessageDlg('Open a workspace before loading an image.', mtInformation,
+      [mbOK], 0);
+    Exit;
+  end;
+
+  Dialog := TOpenDialog.Create(Self);
+  try
+    try
+      Dialog.Filter := 'PNG files (*.png)|*.png';
+      Dialog.DefaultExt := 'png';
+      Dialog.Options := Dialog.Options + [ofFileMustExist];
+      if not Dialog.Execute then
+        Exit;
+
+      DestinationFile := TPath.Combine(FWorkingDirectory,
+        ListBox1.Items[ListBox1.ItemIndex]);
+      PNG := TPNGImage.Create;
+      try
+        PNG.LoadFromFile(Dialog.FileName);
+        TFile.Copy(Dialog.FileName, DestinationFile, True);
+      finally
+        PNG.Free;
+      end;
+
+      ListBox1Click(ListBox1);
+    except
+      on E: Exception do
+        MessageDlg('Could not replace the selected PNG:' + sLineBreak +
+          E.Message, mtError, [mbOK], 0);
+    end;
+  finally
+    Dialog.Free;
+  end;
+end;
+
+procedure TForm1.LoadWorkspace(const ADirectory: string);
+var
+  PreviousTreeView: TTreeView;
+  AppStyleFile: string;
+  UnlockStationFile: string;
+  Parsed: TJSONValue;
+begin
+  AppStyleFile := TPath.Combine(ADirectory, 'appstyleconfig.json');
+  UnlockStationFile := TPath.Combine(ADirectory,
+    'unlockingstation-appstyleconfig.json');
+  if not TFile.Exists(AppStyleFile) or not TFile.Exists(UnlockStationFile) then
+    raise Exception.Create(
+      'The ZIP must contain appstyleconfig.json and ' +
+      'unlockingstation-appstyleconfig.json in its root folder.');
+
+  Parsed := TJSONObject.ParseJSONValue(
+    TFile.ReadAllText(UnlockStationFile, TEncoding.UTF8));
+  if Parsed = nil then
+    raise Exception.Create('The Unlocking Station configuration is invalid.');
+  Parsed.Free;
+  Parsed := TJSONObject.ParseJSONValue(
+    TFile.ReadAllText(AppStyleFile, TEncoding.UTF8));
+  if Parsed = nil then
+    raise Exception.Create('The AppStyle configuration is invalid.');
+  Parsed.Free;
+
+  PreviousTreeView := FTreeView;
+  try
+    ActivateTreeView(tvUnlockStation);
+    LoadJson(UnlockStationFile);
+    ActivateTreeView(tvAppStyleConfig);
+    LoadJson(AppStyleFile);
+  finally
+    ActivateTreeView(PreviousTreeView);
+  end;
+end;
+
+procedure TForm1.SaveWorkspaceFiles;
+begin
+  if FTreeView = tvAppStyleConfig then
+  begin
+    if FEditorRoot <> nil then
+      SaveJsonFile(FEditorRoot, FCurrentFile);
+    if FUnlockStationEditorRoot <> nil then
+      SaveJsonFile(FUnlockStationEditorRoot, FUnlockStationCurrentFile);
+  end
+  else
+  begin
+    if FEditorRoot <> nil then
+      SaveJsonFile(FEditorRoot, FCurrentFile);
+    if FAppStyleEditorRoot <> nil then
+      SaveJsonFile(FAppStyleEditorRoot, FAppStyleCurrentFile);
   end;
 end;
 
@@ -446,8 +706,7 @@ begin
 
     FCurrentFile := CurrentFile;
     FFindMenuItem.Enabled := True;
-    if FCurrentFile <> '' then
-      Caption := 'JSON Viewer - ' + ExtractFileName(FCurrentFile);
+    UpdateCaption;
   except
     NewRoot.Free;
 
@@ -506,7 +765,7 @@ begin
 
     FCurrentFile := AFileName;
     FFindMenuItem.Enabled := True;
-    Caption := 'JSON Viewer - ' + ExtractFileName(FCurrentFile);
+    UpdateCaption;
   except
     NewRoot.Free;
     Parsed.Free;
@@ -522,6 +781,7 @@ procedure TForm1.TreeViewMouseDown(Sender: TObject; Button: TMouseButton; Shift:
 var
   TreeNode: TTreeNode;
 begin
+  ActivateTreeView(Sender as TTreeView);
   if Button = mbRight then
   begin
     TreeNode := FTreeView.GetNodeAt(X, Y);
@@ -529,6 +789,11 @@ begin
     if TreeNode <> nil then
       FTreeView.Selected := TreeNode;
   end;
+end;
+
+procedure TForm1.TreeViewEnter(Sender: TObject);
+begin
+  ActivateTreeView(Sender as TTreeView);
 end;
 
 procedure TForm1.TreeViewCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState; var DefaultDraw: Boolean);
@@ -675,41 +940,106 @@ end;
 procedure TForm1.mnuOpenClick(Sender: TObject);
 var
   Dialog: TOpenDialog;
+  Archive: TZipFile;
   PreviousCursor: TCursor;
   PreviousLabelVisible: Boolean;
+  StagingDirectory: string;
+  OldDirectory: string;
+  EntryName: string;
+  UnicodeEntryName: string;
+  EntryPath: string;
+  RootPrefix: string;
+  Header: TZipHeader;
+  I: Integer;
 begin
   Dialog := TOpenDialog.Create(Self);
   try
-    Dialog.Filter := 'JSON files (*.json)|*.json|All files (*.*)|*.*';
-    Dialog.DefaultExt := 'json';
+    Dialog.Filter := 'ZIP files (*.zip)|*.zip';
+    Dialog.DefaultExt := 'zip';
 
     if Dialog.Execute then
+    begin
+      PreviousCursor := Screen.Cursor;
+      PreviousLabelVisible := Label1.Visible;
+      StagingDirectory := TPath.Combine(TPath.GetTempPath,
+        'Shopreme-configurator-' + TPath.GetRandomFileName);
       try
-        PreviousCursor := Screen.Cursor;
-        PreviousLabelVisible := Label1.Visible;
         try
+          Screen.Cursor := crHourGlass;
+          Label1.Visible := False;
+          FLoadingLabel.Caption := 'Extracting and preparing ZIP...';
+          FLoadingProgress.Visible := False;
+          FLoadingPanel.SetBounds((ClientWidth - FLoadingPanel.Width) div 2,
+            (ClientHeight - FLoadingPanel.Height) div 2,
+            FLoadingPanel.Width, FLoadingPanel.Height);
+          FLoadingPanel.Visible := True;
+          FLoadingPanel.BringToFront;
+          FLoadingPanel.Repaint;
+          TDirectory.CreateDirectory(StagingDirectory);
+
+          Archive := TZipFile.Create;
           try
-            Screen.Cursor := crHourGlass;
-            Label1.Visible := False;
-            FLoadingLabel.Caption := 'Reading and preparing JSON...';
-            FLoadingProgress.Visible := False;
-            FLoadingPanel.SetBounds((ClientWidth - FLoadingPanel.Width) div 2, (ClientHeight - FLoadingPanel.Height) div 2, FLoadingPanel.Width, FLoadingPanel.Height);
-            FLoadingPanel.Visible := True;
-            FLoadingPanel.BringToFront;
-            FLoadingPanel.Repaint;
-            LoadJson(Dialog.FileName);
-          except
-            Label1.Visible := PreviousLabelVisible;
-            raise;
+            Archive.Open(Dialog.FileName, zmRead);
+            RootPrefix := IncludeTrailingPathDelimiter(
+              TPath.GetFullPath(StagingDirectory));
+            for I := 0 to Archive.FileCount - 1 do
+            begin
+              Header := Archive.FileInfo[I];
+              EntryName := Archive.FileNames[I];
+              if TZipFile.GetUTF8PathFromExtraField(Header, UnicodeEntryName) then
+                EntryName := UnicodeEntryName;
+              EntryName := StringReplace(EntryName, '/', '\', [rfReplaceAll]);
+              if (EntryName = '') or (Pos(':', EntryName) > 0) or
+                (Pos(#0, EntryName) > 0) or
+                (TFileAttribute.faSymLink in Header.FileAttributes) then
+                raise Exception.Create('The ZIP contains an unsafe entry.');
+
+              EntryPath := TPath.GetFullPath(
+                TPath.Combine(StagingDirectory, EntryName));
+              if not SameText(Copy(EntryPath, 1, Length(RootPrefix)),
+                RootPrefix) then
+                raise Exception.Create('The ZIP contains an unsafe entry.');
+            end;
+            Archive.ExtractAll(StagingDirectory);
+          finally
+            Archive.Free;
           end;
-        finally
-          FLoadingPanel.Visible := False;
-          Screen.Cursor := PreviousCursor;
+
+          LoadWorkspace(StagingDirectory);
+          PopulateImageList(StagingDirectory);
+          OldDirectory := FWorkingDirectory;
+          FWorkingDirectory := StagingDirectory;
+          StagingDirectory := '';
+          FArchiveFile := Dialog.FileName;
+          UpdateCaption;
+          try
+            TDirectory.Delete(OldDirectory, True);
+          except
+            on E: Exception do
+              MessageDlg('The ZIP was opened, but the previous temporary ' +
+                'workspace could not be removed:' + sLineBreak + E.Message,
+                mtWarning, [mbOK], 0);
+          end;
+        except
+          on E: Exception do
+            MessageDlg('Could not open the ZIP file:' + sLineBreak +
+              E.Message, mtError, [mbOK], 0);
         end;
-      except
-        on E: Exception do
-          MessageDlg('Could not open the JSON file:' + sLineBreak + E.Message, mtError, [mbOK], 0);
+      finally
+        if StagingDirectory <> '' then
+          try
+            if TDirectory.Exists(StagingDirectory) then
+              TDirectory.Delete(StagingDirectory, True);
+          except
+            on E: Exception do
+              MessageDlg('Could not remove the temporary workspace:' +
+                sLineBreak + E.Message, mtWarning, [mbOK], 0);
+          end;
+        Label1.Visible := PreviousLabelVisible;
+        FLoadingPanel.Visible := False;
+        Screen.Cursor := PreviousCursor;
       end;
+    end;
   finally
     Dialog.Free;
   end;
@@ -720,19 +1050,19 @@ var
   Dialog: TSaveDialog;
   TargetFile: string;
 begin
-  if FEditorRoot = nil then
+  if (FEditorRoot = nil) or (FWorkingDirectory = '') then
   begin
-    MessageDlg('Open a JSON file before saving.', mtInformation, [mbOK], 0);
+    MessageDlg('Open a workspace before saving.', mtInformation, [mbOK], 0);
     Exit;
   end;
 
-  TargetFile := FCurrentFile;
+  TargetFile := FArchiveFile;
   if TargetFile = '' then
   begin
     Dialog := TSaveDialog.Create(Self);
     try
-      Dialog.Filter := 'JSON files (*.json)|*.json|All files (*.*)|*.*';
-      Dialog.DefaultExt := 'json';
+      Dialog.Filter := 'ZIP files (*.zip)|*.zip';
+      Dialog.DefaultExt := 'zip';
 
       if not Dialog.Execute then
         Exit;
@@ -744,12 +1074,14 @@ begin
   end;
 
   try
-    SaveJsonFile(FEditorRoot, TargetFile);
-    FCurrentFile := TargetFile;
-    Caption := 'JSON Viewer - ' + ExtractFileName(FCurrentFile);
+    SaveWorkspaceFiles;
+    TZipFile.ZipDirectoryContents(TargetFile, FWorkingDirectory);
+    FArchiveFile := TargetFile;
+    UpdateCaption;
   except
     on E: Exception do
-      MessageDlg('Could not save the JSON file:' + sLineBreak + E.Message, mtError, [mbOK], 0);
+      MessageDlg('Could not save the ZIP file:' + sLineBreak +
+        E.Message, mtError, [mbOK], 0);
   end;
 end;
 

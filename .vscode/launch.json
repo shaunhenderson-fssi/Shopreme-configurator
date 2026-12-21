@@ -1,0 +1,62 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Build current Delphi project as Debug",
+            "type": "PowerShell",
+            "request": "launch",
+            "script": "${workspaceFolder}\\.vscode\\build.ps1",
+            "args": [
+                "-Config", "Debug",
+                "-FilePath", "${file}"
+            ],
+            "cwd": "${cwd}"
+        },
+        {
+            "name": "Debug P1",
+            "type": "lldb",
+            "request": "launch",
+            "program": "C:\\Apps\\Inca\\Bin\\p1.exe",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "buildDelphiProject"
+        },
+        {
+            "name": "Launch with debug",
+            "type": "PowerShell",
+            "request": "launch",
+            "script": "${workspaceFolder}\\.vscode\\build.ps1",
+            "args": [
+                "-Config", "Debug",
+                "-RunAfterBuild",
+                "-FilePath", "${file}"
+            ],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Build current Delphi project as Release",
+            "type": "PowerShell",
+            "request": "launch",
+            "script": "${workspaceFolder}\\.vscode\\build.ps1",
+            "args": [
+                "-Config", "Release",
+                "-FilePath", "${file}"
+            ],
+            "cwd": "${cwd}"
+        },
+        {
+            "name": "Build current Delphi project & run as Release",
+            "type": "PowerShell",
+            "request": "launch",
+            "script": "${workspaceFolder}\\.vscode\\build.ps1",
+            "args": [
+                "-Config", "Release",
+                "-RunAfterBuild",
+                "-FilePath", "${file}"
+            ],
+            "cwd": "${cwd}"
+        }
+    ]
+}

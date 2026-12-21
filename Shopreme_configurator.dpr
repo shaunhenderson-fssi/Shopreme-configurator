@@ -1,4 +1,4 @@
-program JSON_Viewer;
+program Shopreme_configurator;
 
 uses
   Vcl.Forms,

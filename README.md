@@ -1,16 +1,20 @@
-# JSON Viewer
+# Shopreme configurator
 
-JSON Viewer is a desktop application for opening, inspecting, editing, and
-saving JSON files on Windows. It is built with Delphi and the VCL, and presents
-JSON as an expandable tree instead of a long text document.
+This is a desktop application for opening, inspecting, editing, and
+saving Shopreme configuration ZIP archives on Windows. It is built with Delphi and the
+VCL, and presents the JSON configurations in an expandable tree.
 
 The application is intended for configuration files and other human-readable
-JSON data. A file such as [example.json](example.json) can be used to explore
-the interface.
+JSON data. It starts with empty configuration trees and an empty image preview.
 
 ## Features
 
-- Open a `.json` file, or another file, through **File > Open**.
+- Open a `.zip` workspace through **File > Open ZIP...**. Its contents are
+  extracted into a temporary working folder.
+- Load the Unlocking Station and AppStyle configurations into their respective
+  tree views when a ZIP is opened.
+- List PNG files from the extracted ZIP and preview the selected image with its
+  pixel dimensions.
 - Show a wait message and busy cursor while preparing a file, with progress
   while building its tree.
 - Browse objects and nested arrays in a tree view.
@@ -19,42 +23,49 @@ the interface.
 - Edit string, number, and boolean values.
 - Add string, number, boolean, null, array, or object values to an array.
 - Delete an item selected inside an array.
-- Save changes back to the original file, or choose a file name for the first
-  save.
+- Save all files from the working folder back to the opened ZIP.
 - Preserve JSON value types and nested structure.
 - Display an error instead of applying an invalid edit.
 
 ## Using the application
 
-1. Start `JSON Viewer.exe`.
-2. Choose **File > Open** and select a JSON file.
-3. Browse the tree:
+1. Start `Shopreme_configurator.exe`. Both configuration trees, the image list,
+   and the image preview are empty.
+2. Choose **File > Open ZIP...** to select a `.zip` workspace. The archive is
+   extracted into a temporary working folder, both configurations are loaded
+   from its root, and its PNG files are listed for preview. Select a PNG to
+   display it and its width and height in pixels. The archive name appears in
+   the window caption.
+3. Select a tree view to work with that configuration. **File > Save ZIP**
+   writes both edited configurations into the working folder and compresses
+   the entire folder into the opened ZIP.
+4. Browse the tree:
    - `{}:` identifies an object.
    - `[]:` identifies an array.
    - Array items are shown with indexes such as `[0]`, `[1]`, and `[2]`.
    - Scalar values are shown as `key: value`.
    - Roots with more than 500 immediate items start collapsed; expand them as
      needed.
-4. Press **Ctrl+F** (or choose **Edit > Find**) to search for text in keys or
+5. Press **Ctrl+F** (or choose **Edit > Find**) to search for text in keys or
    values. Search is case-insensitive and matches partial text. A match is
    selected in the tree, with its containing objects and arrays expanded. If
    there is no match, the application displays a message.
-5. Use one of these methods to edit a string, number, or boolean:
+6. Use one of these methods to edit a string, number, or boolean:
    - Double-click the value.
    - Right-click the value and choose **Edit value...**.
-6. Enter the replacement using JSON syntax. For example:
+7. Enter the replacement using JSON syntax. For example:
    - String: `"new text"`
    - Number: `42` or `-2.75e2`
    - Boolean: `true` or `false`
-7. To add an array item, right-click the array node and choose
+8. To add an array item, right-click the array node and choose
    **Add array item...**, then enter any valid JSON value.
-8. To delete an array item, right-click the item and choose
+9. To delete an array item, right-click the item and choose
    **Delete array item**.
-9. Choose **File > Save** to save the document.
+10. Choose **File > Save ZIP** to save the workspace ZIP.
 
-Opening an invalid JSON file or entering an invalid replacement is rejected
-with an error message. The existing editor document is not changed by a rejected
-edit.
+An archive must contain `appstyleconfig.json` and
+`unlockingstation-appstyleconfig.json` in its root folder. Unsafe archive paths,
+invalid JSON, or invalid edits are rejected with an error message.
 
 ### Current editing scope
 
@@ -81,7 +92,7 @@ msbuild.exe JSON_Viewer.dproj /t:Build /p:Config=Release /p:Platform=Win32
 The Win32 executable is written to:
 
 ```text
-Win32\Release\JSON Viewer.exe
+Win32\Release\Shopreme-configurator.exe
 ```
 
 For a Debug build, replace `Release` with `Debug`.
