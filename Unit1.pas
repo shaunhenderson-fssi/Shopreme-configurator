@@ -95,6 +95,7 @@ type
     FFontLoadButton: TButton;
     FCurrentFontFile: string;
     FCurrentFontFace: string;
+    FWelcomeLabel: TLabel;
     procedure ActivateTreeView(ATreeView: TTreeView);
     procedure ActivateJsonTab(ATab: TJsonEditorTab);
     procedure StoreActiveEditor;
@@ -399,6 +400,21 @@ begin
 
   FWorkingDirectory := TPath.Combine(TPath.GetTempPath, 'Shopreme-configurator-' + TPath.GetRandomFileName);
   TDirectory.CreateDirectory(FWorkingDirectory);
+
+  PageControl3.Visible := False;
+  FWelcomeLabel := TLabel.Create(Self);
+  FWelcomeLabel.Parent := TabSheet1;
+  FWelcomeLabel.Align := alClient;
+  FWelcomeLabel.Alignment := taCenter;
+  FWelcomeLabel.Layout := tlCenter;
+  FWelcomeLabel.AutoSize := False;
+  FWelcomeLabel.WordWrap := True;
+  FWelcomeLabel.Font.Size := 12;
+  FWelcomeLabel.Caption :=
+    'Please open a Shopreme zip file. The zip file can be obtained from:' +
+    sLineBreak +
+    'Shopreme Management Console > Portable scanners > Manage styling';
+  FWelcomeLabel.BringToFront;
 
   PageControl2.ActivePage := TabSheet1;
 end;
@@ -1886,6 +1902,8 @@ begin
           FArchiveFile := Dialog.FileName;
           UpdateCaption;
           PopulateFontList(FWorkingDirectory);
+          FWelcomeLabel.Visible := False;
+          PageControl3.Visible := True;
           try
             TDirectory.Delete(OldDirectory, True);
           except
