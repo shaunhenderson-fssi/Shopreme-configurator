@@ -61,6 +61,7 @@ type
       State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure PopupMenuPopup(Sender: TObject);
     procedure ListBox1Click(Sender: TObject);
+    procedure Panel1Resize(Sender: TObject);
     procedure LoadNewClick(Sender: TObject);
   private
     FTreeView: TTreeView;
@@ -80,6 +81,7 @@ type
     FTotalTreeNodes: Int64;
     FBuiltTreeNodes: Int64;
     FCSVGrids: TObjectList<TStringGrid>;
+    FCSVFileNames: TStringList;
     FJsonTabs: TObjectList<TJsonEditorTab>;
     FActiveJsonTab: TJsonEditorTab;
     procedure ActivateTreeView(ATreeView: TTreeView);
@@ -90,6 +92,7 @@ type
     procedure UpdateCaption;
     procedure LoadWorkspace(const ADirectory: string);
     procedure LoadCSVFiles(const ADirectory: string);
+    procedure SaveCSVFiles;
     procedure SaveWorkspaceFiles;
     procedure PopulateImageList(const ADirectory: string);
     function CountTreeNodes(ANode: TJsonEditorNode): Int64;
@@ -114,6 +117,45 @@ implementation
 
 {$R *.dfm}
 
+type
+  TResponsiveStringGrid = class(TStringGrid)
+  protected
+    procedure Resize; override;
+  public
+    procedure ResizeColumns;
+  end;
+
+procedure TResponsiveStringGrid.Resize;
+begin
+  inherited;
+  ResizeColumns;
+end;
+
+procedure TResponsiveStringGrid.ResizeColumns;
+var
+  Column: Integer;
+  ColumnWidth: Integer;
+  ExtraPixels: Integer;
+begin
+  if ColCount = 0 then
+    Exit;
+
+  ColumnWidth := ClientWidth div ColCount;
+  ExtraPixels := ClientWidth mod ColCount;
+  for Column := 0 to ColCount - 1 do
+    ColWidths[Column] := ColumnWidth + Ord(Column < ExtraPixels);
+end;
+
+function EncodeCSVField(const AValue: string): string;
+begin
+  if (Pos(';', AValue) > 0) or (Pos('"', AValue) > 0) or
+    (Pos(#13, AValue) > 0) or (Pos(#10, AValue) > 0) or
+    (AValue <> Trim(AValue)) then
+    Result := '"' + StringReplace(AValue, '"', '""', [rfReplaceAll]) + '"'
+  else
+    Result := AValue;
+end;
+
 destructor TJsonEditorTab.Destroy;
 begin
   EditorRoot.Free;
@@ -129,6 +171,7 @@ begin
   Caption := 'Shopreme configurator';
   Position := poScreenCenter;
   FCSVGrids := TObjectList<TStringGrid>.Create(False);
+  FCSVFileNames := TStringList.Create;
   FJsonTabs := TObjectList<TJsonEditorTab>.Create(True);
   FTreeView := nil;
   FActiveJsonTab := nil;
@@ -196,6 +239,7 @@ begin
   Button1.OnClick := LoadNewClick;
   Image1.Picture.Graphic := nil;
   Label1.Caption := '';
+  Panel1Resize(Panel1);
 
   FWorkingDirectory := TPath.Combine(TPath.GetTempPath, 'Shopreme-configurator-' + TPath.GetRandomFileName);
   TDirectory.CreateDirectory(FWorkingDirectory);
@@ -208,6 +252,7 @@ begin
   ClearJsonTabs;
   FJsonTabs.Free;
   FCSVGrids.Free;
+  FCSVFileNames.Free;
   if FWorkingDirectory <> '' then
     try
       TDirectory.Delete(FWorkingDirectory, True);
@@ -416,6 +461,11 @@ begin
   end;
 end;
 
+procedure TForm1.Panel1Resize(Sender: TObject);
+begin
+  ListBox1.Width := (Panel1.ClientWidth * 3) div 10;
+end;
+
 procedure TForm1.LoadNewClick(Sender: TObject);
 var
   Dialog: TOpenDialog;
@@ -545,12 +595,13 @@ var
   Lines: TStringList;
   Fields: TStringList;
   TabSheet: TTabSheet;
-  Grid: TStringGrid;
+  Grid: TResponsiveStringGrid;
   I: Integer;
   Row: Integer;
   Column: Integer;
 begin
   FCSVGrids.Clear;
+  FCSVFileNames.Clear;
   while PageControl1.PageCount > 0 do
     PageControl1.Pages[0].Free;
 
@@ -579,14 +630,15 @@ begin
             ExpandFileName(FileName));
           TabSheet.Caption := ChangeFileExt(RelativeName, '');
 
-          Grid := TStringGrid.Create(TabSheet);
+          Grid := TResponsiveStringGrid.Create(TabSheet);
           Grid.Parent := TabSheet;
           Grid.Align := alClient;
           Grid.ColCount := Fields.Count;
           Grid.RowCount := 2;
           Grid.FixedCols := 1;
           Grid.FixedRows := 1;
-          Grid.DefaultColWidth := 300;
+          Grid.ResizeColumns;
+          Grid.Options := Grid.Options + [goEditing];
           for Column := 0 to Grid.ColCount - 1 do
             Grid.Cells[Column, 0] := Fields[Column];
 
@@ -606,6 +658,7 @@ begin
             Inc(Row);
           end;
 
+          FCSVFileNames.Add(FileName);
           FCSVGrids.Add(Grid);
         except
           if TabSheet <> nil then
@@ -621,6 +674,59 @@ begin
   UpdateFindMenuItem;
 end;
 
+procedure TForm1.SaveCSVFiles;
+var
+  Lines: TStringList;
+  Grid: TStringGrid;
+  I: Integer;
+  Row: Integer;
+  Column: Integer;
+  LastRow: Integer;
+  RowText: string;
+  IsEmptyRow: Boolean;
+begin
+  if FCSVGrids.Count <> FCSVFileNames.Count then
+    raise Exception.Create('The loaded CSV file list is inconsistent.');
+
+  Lines := TStringList.Create;
+  try
+    for I := 0 to FCSVGrids.Count - 1 do
+    begin
+      Grid := FCSVGrids[I];
+      LastRow := Grid.RowCount - 1;
+      while LastRow > 0 do
+      begin
+        IsEmptyRow := True;
+        for Column := 0 to Grid.ColCount - 1 do
+          if Grid.Cells[Column, LastRow] <> '' then
+          begin
+            IsEmptyRow := False;
+            Break;
+          end;
+        if not IsEmptyRow then
+          Break;
+        Dec(LastRow);
+      end;
+
+      Lines.Clear;
+      for Row := 0 to LastRow do
+      begin
+        RowText := '';
+        for Column := 0 to Grid.ColCount - 1 do
+        begin
+          if Column > 0 then
+            RowText := RowText + ';';
+          RowText := RowText + EncodeCSVField(Grid.Cells[Column, Row]);
+        end;
+        Lines.Add(RowText);
+      end;
+      TFile.WriteAllText(FCSVFileNames[I], Lines.Text, TEncoding.UTF8);
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
 procedure TForm1.SaveWorkspaceFiles;
 var
   JsonTab: TJsonEditorTab;
@@ -629,6 +735,7 @@ begin
   for JsonTab in FJsonTabs do
     if JsonTab.EditorRoot <> nil then
       SaveJsonFile(JsonTab.EditorRoot, JsonTab.FileName);
+  SaveCSVFiles;
 end;
 
 function TForm1.FindNode(ANode: TJsonEditorNode; const AText: string; ASearchKeys: Boolean): TJsonEditorNode;

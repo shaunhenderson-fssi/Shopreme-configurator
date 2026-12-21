@@ -388,6 +388,7 @@ object Form1: TForm1
         Width = 1000
         Height = 638
         Align = alClient
+        OnResize = Panel1Resize
         TabOrder = 0
         ExplicitLeft = 304
         ExplicitTop = 168
