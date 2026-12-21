@@ -57,8 +57,7 @@ type
     procedure TreeViewMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
     procedure TreeViewEnter(Sender: TObject);
     procedure JsonPageControlChange(Sender: TObject);
-    procedure TreeViewCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode;
-      State: TCustomDrawState; var DefaultDraw: Boolean);
+    procedure TreeViewCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure PopupMenuPopup(Sender: TObject);
     procedure ListBox1Click(Sender: TObject);
     procedure Panel1Resize(Sender: TObject);
@@ -157,6 +156,11 @@ begin
     (Cardinal(Bytes[2]) shl 8) or Bytes[3];
 end;
 
+/// <summary>
+/// Reads the font family name from a TrueType or OpenType font file.
+/// </summary>
+/// <param name="AFileName">The path to the font file.</param>
+/// <returns>The font family name.</returns>
 function FontFamilyNameFromFile(const AFileName: string): string;
 var
   FontStream: TFileStream;
@@ -270,6 +274,9 @@ begin
   ResizeColumns;
 end;
 
+/// <summary>
+/// Resizes the columns of the string grid to fill the available width evenly.
+/// </summary>
 procedure TResponsiveStringGrid.ResizeColumns;
 var
   Column: Integer;
@@ -285,6 +292,11 @@ begin
     ColWidths[Column] := ColumnWidth + Ord(Column < ExtraPixels);
 end;
 
+/// <summary>
+/// Encodes a string for use in a CSV file.
+/// </summary>
+/// <param name="AValue">The string to encode.</param>
+/// <returns>The encoded string.</returns>
 function EncodeCSVField(const AValue: string): string;
 begin
   if (Pos(';', AValue) > 0) or (Pos('"', AValue) > 0) or
@@ -302,6 +314,10 @@ begin
   inherited;
 end;
 
+/// <summary>
+/// Initializes the form and sets up the user interface.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.FormCreate(Sender: TObject);
 var
   MenuItem: TMenuItem;
@@ -387,6 +403,10 @@ begin
   PageControl2.ActivePage := TabSheet1;
 end;
 
+/// <summary>
+/// Cleans up resources when the form is destroyed.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.FormDestroy(Sender: TObject);
 begin
   ReleaseFontPreview;
@@ -404,6 +424,10 @@ begin
     end;
 end;
 
+/// <summary>
+/// Clears the editor and optionally frees the data in the background.
+/// </summary>
+/// <param name="AFreeDataInBackground">Indicates whether to free the data in the background.</param>
 procedure TForm1.ClearEditor(AFreeDataInBackground: Boolean);
 var
   OldEditorRoot: TJsonEditorNode;
@@ -458,6 +482,9 @@ begin
   end;
 end;
 
+/// <summary>
+/// Stores the active editor state.
+/// </summary>
 procedure TForm1.StoreActiveEditor;
 begin
   if FActiveJsonTab <> nil then
@@ -468,6 +495,10 @@ begin
   end;
 end;
 
+/// <summary>
+/// Activates the tree view.
+/// </summary>
+/// <param name="ATreeView">The tree view to activate.</param>
 procedure TForm1.ActivateTreeView(ATreeView: TTreeView);
 var
   JsonTab: TJsonEditorTab;
@@ -483,6 +514,10 @@ begin
     end;
 end;
 
+/// <summary>
+/// Activates the specified JSON editor tab.
+/// </summary>
+/// <param name="ATab">The JSON editor tab to activate.</param>
 procedure TForm1.ActivateJsonTab(ATab: TJsonEditorTab);
 begin
   if (ATab = nil) or (ATab = FActiveJsonTab) then
@@ -502,6 +537,9 @@ begin
   UpdateCaption;
 end;
 
+/// <summary>
+/// Clears the JSON tabs.
+/// </summary>
 procedure TForm1.ClearJsonTabs;
 begin
   StoreActiveEditor;
@@ -517,6 +555,9 @@ begin
   UpdateFindMenuItem;
 end;
 
+/// <summary>
+/// Updates the find menu item based on the presence of JSON data.
+/// </summary>
 procedure TForm1.UpdateFindMenuItem;
 var
   JsonTab: TJsonEditorTab;
@@ -530,6 +571,10 @@ begin
     FFindMenuItem.Enabled := HasJson or ((FCSVGrids <> nil) and (FCSVGrids.Count > 0));
 end;
 
+/// <summary>
+/// Handles the change event of the JSON page control.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.JsonPageControlChange(Sender: TObject);
 var
   JsonTab: TJsonEditorTab;
@@ -547,6 +592,9 @@ begin
   end;
 end;
 
+/// <summary>
+/// Updates the form caption based on the current archive file.
+/// </summary>
 procedure TForm1.UpdateCaption;
 begin
   if FArchiveFile <> '' then
@@ -555,6 +603,10 @@ begin
     Caption := 'Shopreme configurator';
 end;
 
+/// <summary>
+/// Populates the image list with images from the specified directory.
+/// </summary>
+/// <param name="ADirectory">The directory containing the images.</param>
 procedure TForm1.PopulateImageList(const ADirectory: string);
 var
   FileName: string;
@@ -579,6 +631,9 @@ begin
   Label1.Caption := '';
 end;
 
+/// <summary>
+/// Creates the font tab controls.
+/// </summary>
 procedure TForm1.CreateFontTabControls;
 begin
   FFontFooter := TPanel.Create(Self);
@@ -621,6 +676,9 @@ begin
   FontPanelResize(FFontPanel);
 end;
 
+/// <summary>
+/// Releases the font preview and removes the font resource if loaded.
+/// </summary>
 procedure TForm1.ReleaseFontPreview;
 begin
   if FCurrentFontFile <> '' then
@@ -636,6 +694,10 @@ begin
     FFontPreview.Invalidate;
 end;
 
+/// <summary>
+/// Populates the font list with fonts from the specified directory.
+/// </summary>
+/// <param name="ADirectory">The directory containing the font files.</param>
 procedure TForm1.PopulateFontList(const ADirectory: string);
 var
   FileName: string;
@@ -670,6 +732,10 @@ begin
     FFontPreview.Invalidate;
 end;
 
+/// <summary>
+/// Handles the click event of the font list box.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.FontListBoxClick(Sender: TObject);
 var
   FontFile: string;
@@ -698,6 +764,10 @@ begin
   end;
 end;
 
+/// <summary>
+/// Handles the paint event of the font preview.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.FontPreviewPaint(Sender: TObject);
 begin
   FFontPreview.Canvas.Brush.Color := clWindow;
@@ -714,12 +784,20 @@ begin
   FFontPreview.Canvas.TextOut(16, 185, '1234567890 `~!@#$%^&*()_+-=[]{}|;:,."*<>/?');
 end;
 
+/// <summary>
+/// Handles the resize event of the font panel.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.FontPanelResize(Sender: TObject);
 begin
   if (FFontPanel <> nil) and (FFontListBox <> nil) then
     FFontListBox.Width := (FFontPanel.ClientWidth * 3) div 10;
 end;
 
+/// <summary>
+/// Handles the click event of the load font button.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.LoadFontClick(Sender: TObject);
 var
   Dialog: TOpenDialog;
@@ -778,6 +856,10 @@ begin
   end;
 end;
 
+/// <summary>
+/// Handles the click event of the image list box.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.ListBox1Click(Sender: TObject);
 var
   ImageFile: string;
@@ -801,11 +883,19 @@ begin
   end;
 end;
 
+/// <summary>
+/// Handles the resize event of the panel.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.Panel1Resize(Sender: TObject);
 begin
   ListBox1.Width := (Panel1.ClientWidth * 3) div 10;
 end;
 
+/// <summary>
+/// Handles the click event of the load new button.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.LoadNewClick(Sender: TObject);
 var
   Dialog: TOpenDialog;
@@ -852,6 +942,10 @@ begin
   end;
 end;
 
+/// <summary>
+/// Loads the workspace from the specified directory.
+/// </summary>
+/// <param name="ADirectory">The directory containing the workspace files.</param>
 procedure TForm1.LoadWorkspace(const ADirectory: string);
 var
   JSONFiles: TStringList;
@@ -927,6 +1021,10 @@ begin
   end;
 end;
 
+/// <summary>
+/// Loads the CSV files from the specified directory.
+/// </summary>
+/// <param name="ADirectory">The directory containing the CSV files.</param>
 procedure TForm1.LoadCSVFiles(const ADirectory: string);
 var
   FileName: string;
@@ -1014,6 +1112,9 @@ begin
   UpdateFindMenuItem;
 end;
 
+/// <summary>
+/// Saves the loaded CSV files to their respective directories.
+/// </summary>
 procedure TForm1.SaveCSVFiles;
 var
   Lines: TStringList;
@@ -1067,6 +1168,9 @@ begin
   end;
 end;
 
+/// <summary>
+/// Saves the loaded workspace files to their respective directories.
+/// </summary>
 procedure TForm1.SaveWorkspaceFiles;
 var
   JsonTab: TJsonEditorTab;
@@ -1078,6 +1182,13 @@ begin
   SaveCSVFiles;
 end;
 
+/// <summary>
+/// Finds a node in the JSON tree that matches the specified text.
+/// </summary>
+/// <param name="ANode">The root node to search from.</param>
+/// <param name="AText">The text to search for.</param>
+/// <param name="ASearchKeys">Indicates whether to search in keys.</param>
+/// <returns>The found node, or nil if not found.</returns>
 function TForm1.FindNode(ANode: TJsonEditorNode; const AText: string; ASearchKeys: Boolean): TJsonEditorNode;
 var
   Child: TJsonEditorNode;
@@ -1114,6 +1225,11 @@ begin
   end;
 end;
 
+/// <summary>
+/// Counts the number of nodes in the JSON tree.
+/// </summary>
+/// <param name="ANode">The root node to count from.</param>
+/// <returns>The total number of nodes.</returns>
 function TForm1.CountTreeNodes(ANode: TJsonEditorNode): Int64;
 var
   Child: TJsonEditorNode;
@@ -1123,6 +1239,11 @@ begin
     Inc(Result, CountTreeNodes(Child));
 end;
 
+/// <summary>
+/// Builds a tree node for the specified JSON node.
+/// </summary>
+/// <param name="ANode">The JSON node to build the tree node for.</param>
+/// <param name="AParent">The parent tree node.</param>
 procedure TForm1.BuildTreeNode(ANode: TJsonEditorNode; AParent: TTreeNode);
 var
   TreeNode: TTreeNode;
@@ -1167,6 +1288,10 @@ begin
     BuildTreeNode(Child, TreeNode);
 end;
 
+/// <summary>
+/// Handles the click event of the find button.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.FindClick(Sender: TObject);
 var
   FindForm: TForm;
@@ -1362,6 +1487,10 @@ begin
   end;
 end;
 
+/// <summary>
+/// Returns the currently selected JSON editor node, or nil if none is selected.
+/// </summary>
+/// <returns>The selected node, or nil if none is selected.</returns>
 function TForm1.SelectedNode: TJsonEditorNode;
 begin
   Result := nil;
@@ -1369,6 +1498,10 @@ begin
     Result := TJsonEditorNode(FTreeView.Selected.Data);
 end;
 
+/// <summary>
+/// Refreshes the JSON editor with the specified document.
+/// </summary>
+/// <param name="ADocument">The JSON document to display.</param>
 procedure TForm1.RefreshEditor(var ADocument: TJSONValue);
 var
   NewRoot: TJsonEditorNode;
@@ -1410,6 +1543,10 @@ begin
   end;
 end;
 
+/// <summary>
+/// Loads a JSON file and displays its contents in the editor.
+/// </summary>
+/// <param name="AFileName">The path to the JSON file.</param>
 procedure TForm1.LoadJson(const AFileName: string);
 var
   Parsed: TJSONValue;
@@ -1470,6 +1607,14 @@ begin
   end;
 end;
 
+/// <summary>
+/// Handles the mouse down event of the tree view.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
+/// <param name="Button">The mouse button that was clicked.</param>
+/// <param name="Shift">The shift state.</param>
+/// <param name="X">The x-coordinate of the mouse click.</param>
+/// <param name="Y">The y-coordinate of the mouse click.</param>
 procedure TForm1.TreeViewMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
   TreeNode: TTreeNode;
@@ -1484,11 +1629,22 @@ begin
   end;
 end;
 
+/// <summary>
+/// Handles the enter event of the tree view.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.TreeViewEnter(Sender: TObject);
 begin
   ActivateTreeView(Sender as TTreeView);
 end;
 
+/// <summary>
+/// Handles the custom draw item event of the tree view.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
+/// <param name="Node">The tree node to draw.</param>
+/// <param name="State">The state of the tree node.</param>
+/// <param name="DefaultDraw">A value indicating whether to use the default drawing behavior.</param>
 procedure TForm1.TreeViewCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState; var DefaultDraw: Boolean);
 var
   JsonNode: TJsonEditorNode;
@@ -1509,6 +1665,10 @@ begin
       Sender.Canvas.Font.Color := clRed;
 end;
 
+/// <summary>
+/// Handles the popup event of the popup menu.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.PopupMenuPopup(Sender: TObject);
 var
   Node: TJsonEditorNode;
@@ -1525,6 +1685,10 @@ begin
   FDeleteArrayItemMenuItem.Enabled := (TreeNode <> nil) and (TreeNode.Parent <> nil) and (TreeNode.Parent.Data <> nil) and (TJsonEditorNode(TreeNode.Parent.Data).Source is TJSONArray);
 end;
 
+/// <summary>
+/// Handles the edit value click event.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.EditValueClick(Sender: TObject);
 var
   Node: TJsonEditorNode;
@@ -1560,6 +1724,10 @@ begin
   UpdatedDocument.Free;
 end;
 
+/// <summary>
+/// Handles the add array item click event.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.AddArrayItemClick(Sender: TObject);
 var
   ArrayNode: TJsonEditorNode;
@@ -1587,6 +1755,10 @@ begin
   UpdatedDocument.Free;
 end;
 
+/// <summary>
+/// Handles the delete array item click event.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.DeleteArrayItemClick(Sender: TObject);
 var
   TreeNode: TTreeNode;
@@ -1635,6 +1807,10 @@ begin
   UpdatedDocument.Free;
 end;
 
+/// <summary>
+/// Handles the open menu item click event.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.mnuOpenClick(Sender: TObject);
 var
   Dialog: TOpenDialog;
@@ -1739,6 +1915,10 @@ begin
   end;
 end;
 
+/// <summary>
+/// Handles the save menu item click event.
+/// </summary>
+/// <param name="Sender">The sender of the event.</param>
 procedure TForm1.mnuSaveClick(Sender: TObject);
 var
   Dialog: TSaveDialog;
