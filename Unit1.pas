@@ -15,19 +15,36 @@ uses
   JsonEditorModel,
   Vcl.Graphics,
   Vcl.Controls, Vcl.Forms, Vcl.Dialogs, Vcl.Menus, Vcl.StdCtrls,
-  Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.Imaging.pngimage;
+  Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.Imaging.pngimage, Vcl.Grids;
 
 type
+  TJsonEditorTab = class
+  public
+    TabSheet: TTabSheet;
+    TreeView: TTreeView;
+    EditorRoot: TJsonEditorNode;
+    JsonDocument: TJSONValue;
+    FileName: string;
+    destructor Destroy; override;
+  end;
+
   TForm1 = class(TForm)
     MainMenu1: TMainMenu;
     mnuFile: TMenuItem;
     mnuOpen: TMenuItem;
     mnuSave: TMenuItem;
-    tvAppStyleConfig: TTreeView;
-    tvUnlockStation: TTreeView;
-    ListBox1: TListBox;
     Image1: TImage;
     Button1: TButton;
+    PageControl1: TPageControl;
+    PageControl2: TPageControl;
+    TabSheet1: TTabSheet;
+    TabSheet2: TTabSheet;
+    TabSheet3: TTabSheet;
+    TabSheet4: TTabSheet;
+    PageControl3: TPageControl;
+    Panel1: TPanel;
+    ListBox1: TListBox;
+    Panel2: TPanel;
     Label1: TLabel;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
@@ -39,6 +56,7 @@ type
     procedure DeleteArrayItemClick(Sender: TObject);
     procedure TreeViewMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
     procedure TreeViewEnter(Sender: TObject);
+    procedure JsonPageControlChange(Sender: TObject);
     procedure TreeViewCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode;
       State: TCustomDrawState; var DefaultDraw: Boolean);
     procedure PopupMenuPopup(Sender: TObject);
@@ -57,26 +75,27 @@ type
     FEditorRoot: TJsonEditorNode;
     FJsonDocument: TJSONValue;
     FCurrentFile: string;
-    FAppStyleEditorRoot: TJsonEditorNode;
-    FAppStyleJsonDocument: TJSONValue;
-    FAppStyleCurrentFile: string;
-    FUnlockStationEditorRoot: TJsonEditorNode;
-    FUnlockStationJsonDocument: TJSONValue;
-    FUnlockStationCurrentFile: string;
     FWorkingDirectory: string;
     FArchiveFile: string;
     FTotalTreeNodes: Int64;
     FBuiltTreeNodes: Int64;
+    FCSVGrids: TObjectList<TStringGrid>;
+    FJsonTabs: TObjectList<TJsonEditorTab>;
+    FActiveJsonTab: TJsonEditorTab;
     procedure ActivateTreeView(ATreeView: TTreeView);
+    procedure ActivateJsonTab(ATab: TJsonEditorTab);
     procedure StoreActiveEditor;
     procedure ClearEditor(AFreeDataInBackground: Boolean = False);
+    procedure ClearJsonTabs;
     procedure UpdateCaption;
     procedure LoadWorkspace(const ADirectory: string);
+    procedure LoadCSVFiles(const ADirectory: string);
     procedure SaveWorkspaceFiles;
     procedure PopulateImageList(const ADirectory: string);
     function CountTreeNodes(ANode: TJsonEditorNode): Int64;
     procedure BuildTreeNode(ANode: TJsonEditorNode; AParent: TTreeNode);
     function FindNode(ANode: TJsonEditorNode; const AText: string; ASearchKeys: Boolean): TJsonEditorNode;
+    procedure UpdateFindMenuItem;
     function SelectedNode: TJsonEditorNode;
     procedure LoadJson(const AFileName: string);
     procedure RefreshEditor(var ADocument: TJSONValue);
@@ -86,14 +105,21 @@ var
   Form1: TForm1;
 
 const
-  CURLY_BRACE = '{}'; //denotes an object
-  SQUARE_BRACKET = '[]'; //denotes an array
+  CURLY_BRACE = 'Object'; //denotes an object
+  SQUARE_BRACKET = 'Array'; //denotes an array
   STRING_TEXT = '""'; //denotes a string
   MAX_INITIAL_ROOT_CHILDREN = 500; //if there is LESS than this number, auto open the first node
 
 implementation
 
 {$R *.dfm}
+
+destructor TJsonEditorTab.Destroy;
+begin
+  EditorRoot.Free;
+  JsonDocument.Free;
+  inherited;
+end;
 
 procedure TForm1.FormCreate(Sender: TObject);
 var
@@ -102,29 +128,11 @@ var
 begin
   Caption := 'Shopreme configurator';
   Position := poScreenCenter;
-  ClientWidth := 960;
-  ClientHeight := 680;
-
-  FTreeView := tvUnlockStation;
-  tvUnlockStation.ReadOnly := True;
-  tvUnlockStation.HideSelection := False;
-  tvUnlockStation.ShowButtons := True;
-  tvUnlockStation.ShowLines := True;
-  tvUnlockStation.ShowRoot := True;
-  tvUnlockStation.OnEnter := TreeViewEnter;
-  tvUnlockStation.OnMouseDown := TreeViewMouseDown;
-  tvUnlockStation.OnCustomDrawItem := TreeViewCustomDrawItem;
-  tvUnlockStation.OnDblClick := EditValueClick;
-
-  tvAppStyleConfig.ReadOnly := True;
-  tvAppStyleConfig.HideSelection := False;
-  tvAppStyleConfig.ShowButtons := True;
-  tvAppStyleConfig.ShowLines := True;
-  tvAppStyleConfig.ShowRoot := True;
-  tvAppStyleConfig.OnEnter := TreeViewEnter;
-  tvAppStyleConfig.OnMouseDown := TreeViewMouseDown;
-  tvAppStyleConfig.OnCustomDrawItem := TreeViewCustomDrawItem;
-  tvAppStyleConfig.OnDblClick := EditValueClick;
+  FCSVGrids := TObjectList<TStringGrid>.Create(False);
+  FJsonTabs := TObjectList<TJsonEditorTab>.Create(True);
+  FTreeView := nil;
+  FActiveJsonTab := nil;
+  PageControl3.OnChange := JsonPageControlChange;
 
   EditMenu := TMenuItem.Create(MainMenu1);
   EditMenu.Caption := '&Edit';
@@ -139,8 +147,6 @@ begin
 
   FPopupMenu := TPopupMenu.Create(Self);
   FPopupMenu.OnPopup := PopupMenuPopup;
-  tvUnlockStation.PopupMenu := FPopupMenu;
-  tvAppStyleConfig.PopupMenu := FPopupMenu;
 
   FEditValueMenuItem := TMenuItem.Create(FPopupMenu);
   FEditValueMenuItem.Caption := 'Edit value...';
@@ -184,8 +190,6 @@ begin
   FLoadingProgress.Max := 100;
   FLoadingProgress.Visible := False;
 
-  tvAppStyleConfig.Items.Clear;
-  tvUnlockStation.Items.Clear;
   ListBox1.Items.Clear;
   ListBox1.Sorted := True;
   ListBox1.OnClick := ListBox1Click;
@@ -193,13 +197,17 @@ begin
   Image1.Picture.Graphic := nil;
   Label1.Caption := '';
 
-  FWorkingDirectory := TPath.Combine(TPath.GetTempPath,
-    'Shopreme-configurator-' + TPath.GetRandomFileName);
+  FWorkingDirectory := TPath.Combine(TPath.GetTempPath, 'Shopreme-configurator-' + TPath.GetRandomFileName);
   TDirectory.CreateDirectory(FWorkingDirectory);
+
+  PageControl2.ActivePage := TabSheet1;
 end;
 
 procedure TForm1.FormDestroy(Sender: TObject);
 begin
+  ClearJsonTabs;
+  FJsonTabs.Free;
+  FCSVGrids.Free;
   if FWorkingDirectory <> '' then
     try
       TDirectory.Delete(FWorkingDirectory, True);
@@ -217,15 +225,15 @@ var
   CleanupThread: TThread;
 begin
   StoreActiveEditor;
-  FTreeView.Items.BeginUpdate;
-  try
-    FTreeView.Items.Clear;
-  finally
-    FTreeView.Items.EndUpdate;
+  if FTreeView <> nil then
+  begin
+    FTreeView.Items.BeginUpdate;
+    try
+      FTreeView.Items.Clear;
+    finally
+      FTreeView.Items.EndUpdate;
+    end;
   end;
-  if FFindMenuItem <> nil then
-    FFindMenuItem.Enabled := False;
-
   OldEditorRoot := FEditorRoot;
   FEditorRoot := nil;
   OldJsonDocument := FJsonDocument;
@@ -233,9 +241,9 @@ begin
   FCurrentFile := '';
   UpdateCaption;
   StoreActiveEditor;
+  UpdateFindMenuItem;
 
-  if AFreeDataInBackground and
-    ((OldEditorRoot <> nil) or (OldJsonDocument <> nil)) then
+  if AFreeDataInBackground and ((OldEditorRoot <> nil) or (OldJsonDocument <> nil)) then
   begin
     try
       CleanupThread := TThread.CreateAnonymousThread(
@@ -266,48 +274,91 @@ end;
 
 procedure TForm1.StoreActiveEditor;
 begin
-  if FTreeView = tvAppStyleConfig then
+  if FActiveJsonTab <> nil then
   begin
-    FAppStyleEditorRoot := FEditorRoot;
-    FAppStyleJsonDocument := FJsonDocument;
-    FAppStyleCurrentFile := FCurrentFile;
-  end
-  else if FTreeView = tvUnlockStation then
-  begin
-    FUnlockStationEditorRoot := FEditorRoot;
-    FUnlockStationJsonDocument := FJsonDocument;
-    FUnlockStationCurrentFile := FCurrentFile;
+    FActiveJsonTab.EditorRoot := FEditorRoot;
+    FActiveJsonTab.JsonDocument := FJsonDocument;
+    FActiveJsonTab.FileName := FCurrentFile;
   end;
 end;
 
 procedure TForm1.ActivateTreeView(ATreeView: TTreeView);
+var
+  JsonTab: TJsonEditorTab;
 begin
-  if (ATreeView = nil) or (ATreeView = FTreeView) then
+  if ATreeView = nil then
+    Exit;
+
+  for JsonTab in FJsonTabs do
+    if JsonTab.TreeView = ATreeView then
+    begin
+      ActivateJsonTab(JsonTab);
+      Exit;
+    end;
+end;
+
+procedure TForm1.ActivateJsonTab(ATab: TJsonEditorTab);
+begin
+  if (ATab = nil) or (ATab = FActiveJsonTab) then
     Exit;
 
   StoreActiveEditor;
-  FTreeView := ATreeView;
-  if FTreeView = tvAppStyleConfig then
-  begin
-    FEditorRoot := FAppStyleEditorRoot;
-    FJsonDocument := FAppStyleJsonDocument;
-    FCurrentFile := FAppStyleCurrentFile;
-    FAppStyleEditorRoot := nil;
-    FAppStyleJsonDocument := nil;
-    FAppStyleCurrentFile := '';
-  end
-  else if FTreeView = tvUnlockStation then
-  begin
-    FEditorRoot := FUnlockStationEditorRoot;
-    FJsonDocument := FUnlockStationJsonDocument;
-    FCurrentFile := FUnlockStationCurrentFile;
-    FUnlockStationEditorRoot := nil;
-    FUnlockStationJsonDocument := nil;
-    FUnlockStationCurrentFile := '';
-  end;
+  FActiveJsonTab := ATab;
+  FTreeView := ATab.TreeView;
+  FEditorRoot := ATab.EditorRoot;
+  FJsonDocument := ATab.JsonDocument;
+  FCurrentFile := ATab.FileName;
+  ATab.EditorRoot := nil;
+  ATab.JsonDocument := nil;
+  ATab.FileName := '';
 
-  FFindMenuItem.Enabled := FEditorRoot <> nil;
+  UpdateFindMenuItem;
   UpdateCaption;
+end;
+
+procedure TForm1.ClearJsonTabs;
+begin
+  StoreActiveEditor;
+  PageControl3.OnChange := nil;
+  while PageControl3.PageCount > 0 do
+    PageControl3.Pages[0].Free;
+  FActiveJsonTab := nil;
+  FTreeView := nil;
+  FEditorRoot := nil;
+  FJsonDocument := nil;
+  FCurrentFile := '';
+  FJsonTabs.Clear;
+  UpdateFindMenuItem;
+end;
+
+procedure TForm1.UpdateFindMenuItem;
+var
+  JsonTab: TJsonEditorTab;
+  HasJson: Boolean;
+begin
+  HasJson := FEditorRoot <> nil;
+  for JsonTab in FJsonTabs do
+    HasJson := HasJson or (JsonTab.EditorRoot <> nil);
+
+  if FFindMenuItem <> nil then
+    FFindMenuItem.Enabled := HasJson or ((FCSVGrids <> nil) and (FCSVGrids.Count > 0));
+end;
+
+procedure TForm1.JsonPageControlChange(Sender: TObject);
+var
+  JsonTab: TJsonEditorTab;
+begin
+  if PageControl3.ActivePage = nil then
+    Exit;
+
+  for JsonTab in FJsonTabs do
+  begin
+    if JsonTab.TabSheet = PageControl3.ActivePage then
+    begin
+      ActivateJsonTab(JsonTab);
+      Exit;
+    end;
+  end;
 end;
 
 procedure TForm1.UpdateCaption;
@@ -379,8 +430,7 @@ begin
 
   if FWorkingDirectory = '' then
   begin
-    MessageDlg('Open a workspace before loading an image.', mtInformation,
-      [mbOK], 0);
+    MessageDlg('Open a workspace before loading an image.', mtInformation, [mbOK], 0);
     Exit;
   end;
 
@@ -393,8 +443,7 @@ begin
       if not Dialog.Execute then
         Exit;
 
-      DestinationFile := TPath.Combine(FWorkingDirectory,
-        ListBox1.Items[ListBox1.ItemIndex]);
+      DestinationFile := TPath.Combine(FWorkingDirectory, ListBox1.Items[ListBox1.ItemIndex]);
       PNG := TPNGImage.Create;
       try
         PNG.LoadFromFile(Dialog.FileName);
@@ -406,8 +455,7 @@ begin
       ListBox1Click(ListBox1);
     except
       on E: Exception do
-        MessageDlg('Could not replace the selected PNG:' + sLineBreak +
-          E.Message, mtError, [mbOK], 0);
+        MessageDlg('Could not replace the selected PNG:' + sLineBreak + E.Message, mtError, [mbOK], 0);
     end;
   finally
     Dialog.Free;
@@ -416,57 +464,171 @@ end;
 
 procedure TForm1.LoadWorkspace(const ADirectory: string);
 var
-  PreviousTreeView: TTreeView;
-  AppStyleFile: string;
-  UnlockStationFile: string;
+  JSONFiles: TStringList;
+  FileName: string;
+  RelativeName: string;
   Parsed: TJSONValue;
+  JsonTab: TJsonEditorTab;
+  TreeView: TTreeView;
 begin
-  AppStyleFile := TPath.Combine(ADirectory, 'appstyleconfig.json');
-  UnlockStationFile := TPath.Combine(ADirectory,
-    'unlockingstation-appstyleconfig.json');
-  if not TFile.Exists(AppStyleFile) or not TFile.Exists(UnlockStationFile) then
-    raise Exception.Create(
-      'The ZIP must contain appstyleconfig.json and ' +
-      'unlockingstation-appstyleconfig.json in its root folder.');
-
-  Parsed := TJSONObject.ParseJSONValue(
-    TFile.ReadAllText(UnlockStationFile, TEncoding.UTF8));
-  if Parsed = nil then
-    raise Exception.Create('The Unlocking Station configuration is invalid.');
-  Parsed.Free;
-  Parsed := TJSONObject.ParseJSONValue(
-    TFile.ReadAllText(AppStyleFile, TEncoding.UTF8));
-  if Parsed = nil then
-    raise Exception.Create('The AppStyle configuration is invalid.');
-  Parsed.Free;
-
-  PreviousTreeView := FTreeView;
+  JSONFiles := TStringList.Create;
   try
-    ActivateTreeView(tvUnlockStation);
-    LoadJson(UnlockStationFile);
-    ActivateTreeView(tvAppStyleConfig);
-    LoadJson(AppStyleFile);
+    JSONFiles.Sorted := True;
+    for FileName in TDirectory.GetFiles(ADirectory, '*',
+      TSearchOption.soAllDirectories) do
+      if SameText(ExtractFileExt(FileName), '.json') then
+        JSONFiles.Add(FileName);
+
+    for FileName in JSONFiles do
+    begin
+      Parsed := TJSONObject.ParseJSONValue(
+        TFile.ReadAllText(FileName, TEncoding.UTF8));
+      if Parsed = nil then
+        raise Exception.CreateFmt('The JSON file "%s" is invalid.',
+          [ExtractFileName(FileName)]);
+      Parsed.Free;
+    end;
+
+    ClearJsonTabs;
+    PageControl3.OnChange := nil;
+    try
+      for FileName in JSONFiles do
+      begin
+        JsonTab := TJsonEditorTab.Create;
+        FJsonTabs.Add(JsonTab);
+        JsonTab.TabSheet := TTabSheet.Create(PageControl3);
+        JsonTab.TabSheet.PageControl := PageControl3;
+        RelativeName := ExtractRelativePath(
+          IncludeTrailingPathDelimiter(ExpandFileName(ADirectory)),
+          ExpandFileName(FileName));
+        JsonTab.TabSheet.Caption := ChangeFileExt(RelativeName, '');
+
+        TreeView := TTreeView.Create(JsonTab.TabSheet);
+        JsonTab.TreeView := TreeView;
+        TreeView.Parent := JsonTab.TabSheet;
+        TreeView.Align := alClient;
+        TreeView.ReadOnly := True;
+        TreeView.HideSelection := False;
+        TreeView.ShowButtons := True;
+        TreeView.ShowLines := True;
+        TreeView.ShowRoot := True;
+        TreeView.OnEnter := TreeViewEnter;
+        TreeView.OnMouseDown := TreeViewMouseDown;
+        TreeView.OnCustomDrawItem := TreeViewCustomDrawItem;
+        TreeView.OnDblClick := EditValueClick;
+        TreeView.PopupMenu := FPopupMenu;
+
+        PageControl3.ActivePage := JsonTab.TabSheet;
+        ActivateJsonTab(JsonTab);
+        LoadJson(FileName);
+      end;
+    finally
+      PageControl3.OnChange := JsonPageControlChange;
+    end;
+    if FJsonTabs.Count > 0 then
+    begin
+      PageControl3.ActivePage := FJsonTabs[0].TabSheet;
+      ActivateJsonTab(FJsonTabs[0]);
+    end;
+    PageControl2.ActivePage := TabSheet1;
+    LoadCSVFiles(ADirectory);
   finally
-    ActivateTreeView(PreviousTreeView);
+    JSONFiles.Free;
   end;
 end;
 
-procedure TForm1.SaveWorkspaceFiles;
+procedure TForm1.LoadCSVFiles(const ADirectory: string);
+var
+  FileName: string;
+  RelativeName: string;
+  CSVFiles: TArray<string>;
+  Lines: TStringList;
+  Fields: TStringList;
+  TabSheet: TTabSheet;
+  Grid: TStringGrid;
+  I: Integer;
+  Row: Integer;
+  Column: Integer;
 begin
-  if FTreeView = tvAppStyleConfig then
-  begin
-    if FEditorRoot <> nil then
-      SaveJsonFile(FEditorRoot, FCurrentFile);
-    if FUnlockStationEditorRoot <> nil then
-      SaveJsonFile(FUnlockStationEditorRoot, FUnlockStationCurrentFile);
-  end
-  else
-  begin
-    if FEditorRoot <> nil then
-      SaveJsonFile(FEditorRoot, FCurrentFile);
-    if FAppStyleEditorRoot <> nil then
-      SaveJsonFile(FAppStyleEditorRoot, FAppStyleCurrentFile);
-  end;
+  FCSVGrids.Clear;
+  while PageControl1.PageCount > 0 do
+    PageControl1.Pages[0].Free;
+
+  CSVFiles := TDirectory.GetFiles(ADirectory, '*', TSearchOption.soAllDirectories);
+  for FileName in CSVFiles do
+    if SameText(ExtractFileExt(FileName), '.csv') then
+    begin
+      TabSheet := nil;
+      Lines := TStringList.Create;
+      Fields := TStringList.Create;
+      try
+        try
+          Lines.LoadFromFile(FileName, TEncoding.UTF8);
+          if Lines.Count = 0 then
+            raise Exception.CreateFmt('The CSV file "%s" is empty.', [ExtractFileName(FileName)]);
+
+          Fields.StrictDelimiter := True;
+          Fields.Delimiter := ';';
+          Fields.QuoteChar := '"';
+          Fields.DelimitedText := Lines[0];
+
+          TabSheet := TTabSheet.Create(PageControl1);
+          TabSheet.PageControl := PageControl1;
+          RelativeName := ExtractRelativePath(
+            IncludeTrailingPathDelimiter(ExpandFileName(ADirectory)),
+            ExpandFileName(FileName));
+          TabSheet.Caption := ChangeFileExt(RelativeName, '');
+
+          Grid := TStringGrid.Create(TabSheet);
+          Grid.Parent := TabSheet;
+          Grid.Align := alClient;
+          Grid.ColCount := Fields.Count;
+          Grid.RowCount := 2;
+          Grid.FixedCols := 1;
+          Grid.FixedRows := 1;
+          Grid.DefaultColWidth := 300;
+          for Column := 0 to Grid.ColCount - 1 do
+            Grid.Cells[Column, 0] := Fields[Column];
+
+          Row := 1;
+          for I := 1 to Lines.Count - 1 do
+          begin
+            if Trim(Lines[I]) = '' then
+              Continue;
+            Fields.DelimitedText := Lines[I];
+            if Fields.Count <> Grid.ColCount then
+              raise Exception.CreateFmt(
+                'The CSV file "%s" has an invalid number of columns on line %d.',
+                [ExtractFileName(FileName), I + 1]);
+            Grid.RowCount := Row + 1;
+            for Column := 0 to Grid.ColCount - 1 do
+              Grid.Cells[Column, Row] := Fields[Column];
+            Inc(Row);
+          end;
+
+          FCSVGrids.Add(Grid);
+        except
+          if TabSheet <> nil then
+            TabSheet.Free;
+          raise;
+        end;
+      finally
+        Fields.Free;
+        Lines.Free;
+      end;
+    end;
+
+  UpdateFindMenuItem;
+end;
+
+procedure TForm1.SaveWorkspaceFiles;
+var
+  JsonTab: TJsonEditorTab;
+begin
+  StoreActiveEditor;
+  for JsonTab in FJsonTabs do
+    if JsonTab.EditorRoot <> nil then
+      SaveJsonFile(JsonTab.EditorRoot, JsonTab.FileName);
 end;
 
 function TForm1.FindNode(ANode: TJsonEditorNode; const AText: string; ASearchKeys: Boolean): TJsonEditorNode;
@@ -475,17 +637,18 @@ var
   SearchText: string;
   SearchValue: string;
 begin
+  if ANode = nil then
+    Exit(nil);
+
   Result := nil;
   SearchText := UpperCase(AText);
 
   if ASearchKeys then
   begin
-    if (ANode.Key <> '') and
-      (Pos(SearchText, UpperCase(ANode.Key)) > 0) then
+    if (ANode.Key <> '') and (Pos(SearchText, UpperCase(ANode.Key)) > 0) then
       Exit(ANode);
   end
-  else if not ((ANode.Source is TJSONObject) or
-    (ANode.Source is TJSONArray)) then
+  else if not ((ANode.Source is TJSONObject) or (ANode.Source is TJSONArray)) then
   begin
     if ANode.Source is TJSONString then
       SearchValue := TJSONString(ANode.Source).Value
@@ -519,8 +682,6 @@ var
   Child: TJsonEditorNode;
   DisplayName: string;
   ProgressPercent: Integer;
-const
-  DUMMY_TEXT: TArray<string> = ['Building tree', 'Please wait', 'Loading', 'Eating RAM', 'Crunching numbers', 'Almost done', 'Getting there', 'Hang tight', 'Working hard', 'Processing', 'Discombobulating'];
 begin
   if AParent = nil then
     if ANode.Source is TJSONObject then
@@ -550,7 +711,7 @@ begin
       (ProgressPercent = 99) then
     begin
       FLoadingProgress.Position := ProgressPercent;
-      FLoadingLabel.Caption := Format('%s: %d%%', [DUMMY_TEXT[random(Length(DUMMY_TEXT))], ProgressPercent]);
+      FLoadingLabel.Caption := Format('Loading: %d%%', [ProgressPercent]);
       FLoadingPanel.Update;
     end;
   end;
@@ -571,11 +732,20 @@ var
   TreeNode: TTreeNode;
   Ancestor: TTreeNode;
   SearchText: string;
+  SearchKeys: Boolean;
+  JsonTab: TJsonEditorTab;
+  TargetJsonTab: TJsonEditorTab;
+  Grid: TStringGrid;
+  GridColumn: Integer;
+  GridRow: Integer;
+  Column: Integer;
+  Row: Integer;
+  FoundCSV: Boolean;
   I: Integer;
 begin
-  if FEditorRoot = nil then
+  if (FJsonTabs.Count = 0) and (FCSVGrids.Count = 0) then
   begin
-    MessageDlg('Open a JSON file before searching.', mtInformation, [mbOK], 0);
+    MessageDlg('Open a workspace before searching.', mtInformation, [mbOK], 0);
     Exit;
   end;
 
@@ -634,36 +804,112 @@ begin
       Exit;
     end;
 
-    Match := FindNode(FEditorRoot, SearchText,
-      SearchInGroup.ItemIndex = 0);
+    SearchKeys := SearchInGroup.ItemIndex = 0;
+    StoreActiveEditor;
+    Match := nil;
+    TargetJsonTab := FActiveJsonTab;
+    if TargetJsonTab <> nil then
+      Match := FindNode(TargetJsonTab.EditorRoot, SearchText, SearchKeys);
     if Match = nil then
+      for JsonTab in FJsonTabs do
+        if JsonTab <> TargetJsonTab then
+        begin
+          Match := FindNode(JsonTab.EditorRoot, SearchText, SearchKeys);
+          if Match <> nil then
+          begin
+            TargetJsonTab := JsonTab;
+            Break;
+          end;
+        end;
+
+    if Match <> nil then
     begin
-      if SearchInGroup.ItemIndex = 0 then
-        MessageDlg('No matching key was found.', mtInformation, [mbOK], 0)
-      else
-        MessageDlg('No matching value was found.', mtInformation, [mbOK], 0);
+      PageControl2.ActivePage := TabSheet1;
+      ActivateJsonTab(TargetJsonTab);
+      PageControl3.ActivePage := TargetJsonTab.TabSheet;
+      TreeNode := nil;
+      for I := 0 to FTreeView.Items.Count - 1 do
+        if FTreeView.Items[I].Data = Match then
+        begin
+          TreeNode := FTreeView.Items[I];
+          Break;
+        end;
+
+      if TreeNode = nil then
+        raise Exception.Create('Could not locate the matching tree item.');
+
+      Ancestor := TreeNode.Parent;
+      while Ancestor <> nil do
+      begin
+        Ancestor.Expand(False);
+        Ancestor := Ancestor.Parent;
+      end;
+
+      FTreeView.Selected := TreeNode;
       Exit;
     end;
 
-    TreeNode := nil;
-    for I := 0 to FTreeView.Items.Count - 1 do
-      if FTreeView.Items[I].Data = Match then
-      begin
-        TreeNode := FTreeView.Items[I];
-        Break;
-      end;
-
-    if TreeNode = nil then
-      raise Exception.Create('Could not locate the matching tree item.');
-
-    Ancestor := TreeNode.Parent;
-    while Ancestor <> nil do
+    FoundCSV := False;
+    Grid := nil;
+    GridColumn := -1;
+    GridRow := -1;
+    for Grid in FCSVGrids do
     begin
-      Ancestor.Expand(False);
-      Ancestor := Ancestor.Parent;
+      if SearchKeys then
+      begin
+        for Column := 0 to Grid.ColCount - 1 do
+          if Pos(UpperCase(SearchText),
+            UpperCase(Grid.Cells[Column, 0])) > 0 then
+          begin
+            GridColumn := Column;
+            GridRow := 0;
+            FoundCSV := True;
+            Break;
+          end;
+
+        if not FoundCSV then
+          for Row := 1 to Grid.RowCount - 1 do
+            if Pos(UpperCase(SearchText), UpperCase(Grid.Cells[0, Row])) > 0 then
+            begin
+              GridColumn := 0;
+              GridRow := Row;
+              FoundCSV := True;
+              Break;
+            end;
+      end
+      else
+        for Row := 1 to Grid.RowCount - 1 do
+        begin
+          for Column := 1 to Grid.ColCount - 1 do
+            if Pos(UpperCase(SearchText),
+              UpperCase(Grid.Cells[Column, Row])) > 0 then
+            begin
+              GridColumn := Column;
+              GridRow := Row;
+              FoundCSV := True;
+              Break;
+            end;
+          if FoundCSV then
+            Break;
+        end;
+      if FoundCSV then
+        Break;
     end;
 
-    FTreeView.Selected := TreeNode;
+    if FoundCSV then
+    begin
+      PageControl2.ActivePage := TabSheet3;
+      PageControl1.ActivePage := Grid.Parent as TTabSheet;
+      Grid.Col := GridColumn;
+      Grid.Row := GridRow;
+      Grid.SetFocus;
+      Exit;
+    end;
+
+    if SearchKeys then
+      MessageDlg('No matching key was found.', mtInformation, [mbOK], 0)
+    else
+      MessageDlg('No matching value was found.', mtInformation, [mbOK], 0);
   finally
     FindForm.Free;
   end;
@@ -672,7 +918,7 @@ end;
 function TForm1.SelectedNode: TJsonEditorNode;
 begin
   Result := nil;
-  if (FTreeView.Selected <> nil) and (FTreeView.Selected.Data <> nil) then
+  if (FTreeView <> nil) and (FTreeView.Selected <> nil) and (FTreeView.Selected.Data <> nil) then
     Result := TJsonEditorNode(FTreeView.Selected.Data);
 end;
 
@@ -705,7 +951,7 @@ begin
     end;
 
     FCurrentFile := CurrentFile;
-    FFindMenuItem.Enabled := True;
+    UpdateFindMenuItem;
     UpdateCaption;
   except
     NewRoot.Free;
@@ -764,7 +1010,7 @@ begin
     end;
 
     FCurrentFile := AFileName;
-    FFindMenuItem.Enabled := True;
+    UpdateFindMenuItem;
     UpdateCaption;
   except
     NewRoot.Free;
@@ -825,7 +1071,10 @@ begin
   FEditValueMenuItem.Enabled := (Node <> nil) and ((Node.Source is TJSONString) or (Node.Source is TJSONNumber) or (Node.Source is TJSONBool));
   FAddArrayItemMenuItem.Enabled := (Node <> nil) and (Node.Source is TJSONArray);
 
-  TreeNode := FTreeView.Selected;
+  if FTreeView <> nil then
+    TreeNode := FTreeView.Selected
+  else
+    TreeNode := nil;
   FDeleteArrayItemMenuItem.Enabled := (TreeNode <> nil) and (TreeNode.Parent <> nil) and (TreeNode.Parent.Data <> nil) and (TJsonEditorNode(TreeNode.Parent.Data).Source is TJSONArray);
 end;
 
@@ -900,6 +1149,8 @@ var
   ItemIndex: Integer;
   UpdatedDocument: TJSONValue;
 begin
+  if FTreeView = nil then
+    Exit;
   TreeNode := FTreeView.Selected;
 
   if 
@@ -980,8 +1231,7 @@ begin
           Archive := TZipFile.Create;
           try
             Archive.Open(Dialog.FileName, zmRead);
-            RootPrefix := IncludeTrailingPathDelimiter(
-              TPath.GetFullPath(StagingDirectory));
+            RootPrefix := IncludeTrailingPathDelimiter(TPath.GetFullPath(StagingDirectory));
             for I := 0 to Archive.FileCount - 1 do
             begin
               Header := Archive.FileInfo[I];
@@ -1016,14 +1266,11 @@ begin
             TDirectory.Delete(OldDirectory, True);
           except
             on E: Exception do
-              MessageDlg('The ZIP was opened, but the previous temporary ' +
-                'workspace could not be removed:' + sLineBreak + E.Message,
-                mtWarning, [mbOK], 0);
+              MessageDlg('The ZIP was opened, but the previous temporary workspace could not be removed:' + sLineBreak + E.Message, mtWarning, [mbOK], 0);
           end;
         except
           on E: Exception do
-            MessageDlg('Could not open the ZIP file:' + sLineBreak +
-              E.Message, mtError, [mbOK], 0);
+            MessageDlg('Could not open the ZIP file:' + sLineBreak + E.Message, mtError, [mbOK], 0);
         end;
       finally
         if StagingDirectory <> '' then
@@ -1032,8 +1279,7 @@ begin
               TDirectory.Delete(StagingDirectory, True);
           except
             on E: Exception do
-              MessageDlg('Could not remove the temporary workspace:' +
-                sLineBreak + E.Message, mtWarning, [mbOK], 0);
+              MessageDlg('Could not remove the temporary workspace:' + sLineBreak + E.Message, mtWarning, [mbOK], 0);
           end;
         Label1.Visible := PreviousLabelVisible;
         FLoadingPanel.Visible := False;
@@ -1080,8 +1326,7 @@ begin
     UpdateCaption;
   except
     on E: Exception do
-      MessageDlg('Could not save the ZIP file:' + sLineBreak +
-        E.Message, mtError, [mbOK], 0);
+      MessageDlg('Could not save the ZIP file:' + sLineBreak + E.Message, mtError, [mbOK], 0);
   end;
 end;
 
