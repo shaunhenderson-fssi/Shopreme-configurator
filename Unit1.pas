@@ -63,6 +63,10 @@ type
     procedure ListBox1Click(Sender: TObject);
     procedure Panel1Resize(Sender: TObject);
     procedure LoadNewClick(Sender: TObject);
+    procedure FontListBoxClick(Sender: TObject);
+    procedure FontPanelResize(Sender: TObject);
+    procedure FontPreviewPaint(Sender: TObject);
+    procedure LoadFontClick(Sender: TObject);
   private
     FTreeView: TTreeView;
     FLoadingPanel: TPanel;
@@ -84,6 +88,14 @@ type
     FCSVFileNames: TStringList;
     FJsonTabs: TObjectList<TJsonEditorTab>;
     FActiveJsonTab: TJsonEditorTab;
+    FFontPanel: TPanel;
+    FFontListBox: TListBox;
+    FFontPreview: TPaintBox;
+    FFontFooter: TPanel;
+    FFontStatus: TLabel;
+    FFontLoadButton: TButton;
+    FCurrentFontFile: string;
+    FCurrentFontFace: string;
     procedure ActivateTreeView(ATreeView: TTreeView);
     procedure ActivateJsonTab(ATab: TJsonEditorTab);
     procedure StoreActiveEditor;
@@ -95,6 +107,9 @@ type
     procedure SaveCSVFiles;
     procedure SaveWorkspaceFiles;
     procedure PopulateImageList(const ADirectory: string);
+    procedure PopulateFontList(const ADirectory: string);
+    procedure ReleaseFontPreview;
+    procedure CreateFontTabControls;
     function CountTreeNodes(ANode: TJsonEditorNode): Int64;
     procedure BuildTreeNode(ANode: TJsonEditorNode; AParent: TTreeNode);
     function FindNode(ANode: TJsonEditorNode; const AText: string; ASearchKeys: Boolean): TJsonEditorNode;
@@ -124,6 +139,130 @@ type
   public
     procedure ResizeColumns;
   end;
+
+function ReadBigEndianWord(AStream: TStream): Word;
+var
+  Bytes: array[0..1] of Byte;
+begin
+  AStream.ReadBuffer(Bytes, SizeOf(Bytes));
+  Result := (Word(Bytes[0]) shl 8) or Bytes[1];
+end;
+
+function ReadBigEndianCardinal(AStream: TStream): Cardinal;
+var
+  Bytes: array[0..3] of Byte;
+begin
+  AStream.ReadBuffer(Bytes, SizeOf(Bytes));
+  Result := (Cardinal(Bytes[0]) shl 24) or (Cardinal(Bytes[1]) shl 16) or
+    (Cardinal(Bytes[2]) shl 8) or Bytes[3];
+end;
+
+function FontFamilyNameFromFile(const AFileName: string): string;
+var
+  FontStream: TFileStream;
+  TableCount: Word;
+  TableIndex: Integer;
+  TableTag: array[0..3] of AnsiChar;
+  TableName: AnsiString;
+  TableOffset: Cardinal;
+  TableLength: Cardinal;
+  NameTableOffset: Cardinal;
+  NameTableLength: Cardinal;
+  RecordCount: Word;
+  StringOffset: Word;
+  RecordIndex: Integer;
+  PlatformId: Word;
+  LanguageId: Word;
+  NameId: Word;
+  NameLength: Word;
+  NameOffset: Word;
+  CandidateScore: Integer;
+  BestScore: Integer;
+  NameBytes: TBytes;
+  NameValue: string;
+begin
+  Result := '';
+  FontStream := TFileStream.Create(AFileName, fmOpenRead or fmShareDenyNone);
+  try
+    FontStream.Position := 4;
+    TableCount := ReadBigEndianWord(FontStream);
+    FontStream.Position := 12;
+    NameTableOffset := 0;
+    NameTableLength := 0;
+    for TableIndex := 0 to TableCount - 1 do
+    begin
+      FontStream.ReadBuffer(TableTag, SizeOf(TableTag));
+      ReadBigEndianCardinal(FontStream);
+      TableOffset := ReadBigEndianCardinal(FontStream);
+      TableLength := ReadBigEndianCardinal(FontStream);
+      SetString(TableName, PAnsiChar(@TableTag[0]), SizeOf(TableTag));
+      if TableName = 'name' then
+      begin
+        NameTableOffset := TableOffset;
+        NameTableLength := TableLength;
+        Break;
+      end;
+    end;
+
+    if (NameTableLength < 6) or
+      (UInt64(NameTableOffset) + NameTableLength > UInt64(FontStream.Size)) then
+      raise Exception.Create('The font does not contain a valid name table.');
+
+    FontStream.Position := NameTableOffset + 2;
+    RecordCount := ReadBigEndianWord(FontStream);
+    StringOffset := ReadBigEndianWord(FontStream);
+    if UInt64(6) + UInt64(RecordCount) * 12 > NameTableLength then
+      raise Exception.Create('The font contains an invalid name table.');
+
+    BestScore := -1;
+    for RecordIndex := 0 to RecordCount - 1 do
+    begin
+      FontStream.Position := Int64(NameTableOffset) + 6 + Int64(RecordIndex) * 12;
+      PlatformId := ReadBigEndianWord(FontStream);
+      ReadBigEndianWord(FontStream);
+      LanguageId := ReadBigEndianWord(FontStream);
+      NameId := ReadBigEndianWord(FontStream);
+      NameLength := ReadBigEndianWord(FontStream);
+      NameOffset := ReadBigEndianWord(FontStream);
+      if (NameId <> 1) or (NameLength = 0) or
+        (UInt64(StringOffset) + NameOffset + NameLength > NameTableLength) then
+        Continue;
+
+      if (PlatformId = 0) or (PlatformId = 3) then
+      begin
+        CandidateScore := 2;
+        if LanguageId = $0409 then
+          Inc(CandidateScore, 2);
+      end
+      else if PlatformId = 1 then
+        CandidateScore := 1
+      else
+        Continue;
+
+      if CandidateScore <= BestScore then
+        Continue;
+
+      SetLength(NameBytes, NameLength);
+      FontStream.Position := NameTableOffset + StringOffset + NameOffset;
+      FontStream.ReadBuffer(NameBytes[0], NameLength);
+      if (PlatformId = 0) or (PlatformId = 3) then
+        NameValue := TEncoding.BigEndianUnicode.GetString(NameBytes)
+      else
+        NameValue := TEncoding.ANSI.GetString(NameBytes);
+      NameValue := Trim(NameValue);
+      if NameValue <> '' then
+      begin
+        Result := NameValue;
+        BestScore := CandidateScore;
+      end;
+    end;
+
+    if Result = '' then
+      raise Exception.Create('The font does not contain a family name.');
+  finally
+    FontStream.Free;
+  end;
+end;
 
 procedure TResponsiveStringGrid.Resize;
 begin
@@ -237,6 +376,7 @@ begin
   ListBox1.Sorted := True;
   ListBox1.OnClick := ListBox1Click;
   Button1.OnClick := LoadNewClick;
+  CreateFontTabControls;
   Image1.Picture.Graphic := nil;
   Label1.Caption := '';
   Panel1Resize(Panel1);
@@ -249,6 +389,7 @@ end;
 
 procedure TForm1.FormDestroy(Sender: TObject);
 begin
+  ReleaseFontPreview;
   ClearJsonTabs;
   FJsonTabs.Free;
   FCSVGrids.Free;
@@ -436,6 +577,205 @@ begin
 
   Image1.Picture.Graphic := nil;
   Label1.Caption := '';
+end;
+
+procedure TForm1.CreateFontTabControls;
+begin
+  FFontFooter := TPanel.Create(Self);
+  FFontFooter.Parent := TabSheet4;
+  FFontFooter.Align := alBottom;
+  FFontFooter.Height := 41;
+  FFontFooter.TabOrder := 1;
+
+  FFontStatus := TLabel.Create(Self);
+  FFontStatus.Parent := FFontFooter;
+  FFontStatus.Align := alClient;
+  FFontStatus.Layout := tlCenter;
+  FFontStatus.Caption := '';
+
+  FFontLoadButton := TButton.Create(Self);
+  FFontLoadButton.Parent := FFontFooter;
+  FFontLoadButton.Align := alRight;
+  FFontLoadButton.Width := 100;
+  FFontLoadButton.Caption := 'Load font...';
+  FFontLoadButton.OnClick := LoadFontClick;
+
+  FFontPanel := TPanel.Create(Self);
+  FFontPanel.Parent := TabSheet4;
+  FFontPanel.Align := alClient;
+  FFontPanel.OnResize := FontPanelResize;
+  FFontPanel.TabOrder := 0;
+
+  FFontListBox := TListBox.Create(Self);
+  FFontListBox.Parent := FFontPanel;
+  FFontListBox.Align := alLeft;
+  FFontListBox.ItemHeight := 15;
+  FFontListBox.OnClick := FontListBoxClick;
+  FFontListBox.TabOrder := 0;
+
+  FFontPreview := TPaintBox.Create(Self);
+  FFontPreview.Parent := FFontPanel;
+  FFontPreview.Align := alClient;
+  FFontPreview.OnPaint := FontPreviewPaint;
+  FFontPreview.Visible := True;
+  FontPanelResize(FFontPanel);
+end;
+
+procedure TForm1.ReleaseFontPreview;
+begin
+  if FCurrentFontFile <> '' then
+  begin
+    RemoveFontResourceEx(PChar(FCurrentFontFile), FR_PRIVATE, nil);
+    FCurrentFontFile := '';
+    FCurrentFontFace := '';
+  end;
+
+  if FFontStatus <> nil then
+    FFontStatus.Caption := '';
+  if FFontPreview <> nil then
+    FFontPreview.Invalidate;
+end;
+
+procedure TForm1.PopulateFontList(const ADirectory: string);
+var
+  FileName: string;
+  Extension: string;
+  RelativeName: string;
+begin
+  ReleaseFontPreview;
+  FFontListBox.Items.BeginUpdate;
+  try
+    FFontListBox.Clear;
+    for FileName in TDirectory.GetFiles(ADirectory, '*', TSearchOption.soAllDirectories) do
+    begin
+      Extension := ExtractFileExt(FileName);
+      if not (SameText(Extension, '.ttf') or SameText(Extension, '.otf')) then
+        Continue;
+
+      RelativeName := ExtractRelativePath(
+        IncludeTrailingPathDelimiter(ExpandFileName(ADirectory)),
+        ExpandFileName(FileName));
+      FFontListBox.Items.Add(RelativeName);
+    end;
+  finally
+    FFontListBox.Items.EndUpdate;
+  end;
+
+  if FFontListBox.Items.Count > 0 then
+  begin
+    FFontListBox.ItemIndex := 0;
+    FontListBoxClick(FFontListBox);
+  end
+  else
+    FFontPreview.Invalidate;
+end;
+
+procedure TForm1.FontListBoxClick(Sender: TObject);
+var
+  FontFile: string;
+begin
+  ReleaseFontPreview;
+  if (FFontListBox.ItemIndex < 0) or (FWorkingDirectory = '') then
+    Exit;
+
+  FontFile := TPath.Combine(FWorkingDirectory,
+    FFontListBox.Items[FFontListBox.ItemIndex]);
+  try
+    FCurrentFontFace := FontFamilyNameFromFile(FontFile);
+    if AddFontResourceEx(PChar(FontFile), FR_PRIVATE, nil) = 0 then
+      raise Exception.Create('Windows could not load this font.');
+    FCurrentFontFile := FontFile;
+    FFontStatus.Caption := 'Family: ' + FCurrentFontFace;
+    FFontPreview.Invalidate;
+  except
+    on E: Exception do
+    begin
+      FCurrentFontFace := '';
+      FFontStatus.Caption := '';
+      FFontPreview.Invalidate;
+      MessageDlg('Could not preview the selected font:' + sLineBreak + E.Message, mtError, [mbOK], 0);
+    end;
+  end;
+end;
+
+procedure TForm1.FontPreviewPaint(Sender: TObject);
+begin
+  FFontPreview.Canvas.Brush.Color := clWindow;
+  FFontPreview.Canvas.FillRect(FFontPreview.ClientRect);
+  if FCurrentFontFile = '' then
+    Exit;
+
+  FFontPreview.Canvas.Font.Name := FCurrentFontFace;
+  FFontPreview.Canvas.Font.Color := clWindowText;
+  FFontPreview.Canvas.Font.Size := 24;
+  FFontPreview.Canvas.TextOut(16, 20, 'The quick brown fox jumps over the lazy dog');
+  FFontPreview.Canvas.TextOut(16, 75, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  FFontPreview.Canvas.TextOut(16, 130, 'abcdefghijklmnopqrstuvwxyz');
+  FFontPreview.Canvas.TextOut(16, 185, '1234567890 `~!@#$%^&*()_+-=[]{}|;:,."*<>/?');
+end;
+
+procedure TForm1.FontPanelResize(Sender: TObject);
+begin
+  if (FFontPanel <> nil) and (FFontListBox <> nil) then
+    FFontListBox.Width := (FFontPanel.ClientWidth * 3) div 10;
+end;
+
+procedure TForm1.LoadFontClick(Sender: TObject);
+var
+  Dialog: TOpenDialog;
+  DestinationFile: string;
+  RelativeName: string;
+  ItemIndex: Integer;
+  SameFile: Boolean;
+begin
+  if FWorkingDirectory = '' then
+  begin
+    MessageDlg('Open a workspace before loading a font.', mtInformation,
+      [mbOK], 0);
+    Exit;
+  end;
+
+  Dialog := TOpenDialog.Create(Self);
+  try
+    try
+      Dialog.Filter := 'Font files (*.ttf;*.otf)|*.ttf;*.otf';
+      Dialog.DefaultExt := 'ttf';
+      Dialog.Options := Dialog.Options + [ofFileMustExist];
+      if not Dialog.Execute then
+        Exit;
+
+      DestinationFile := TPath.Combine(FWorkingDirectory,
+        ExtractFileName(Dialog.FileName));
+      SameFile := SameText(ExpandFileName(Dialog.FileName),
+        ExpandFileName(DestinationFile));
+      if TFile.Exists(DestinationFile) and not SameFile and
+        (MessageDlg('A font with this file name already exists. Replace it?',
+          mtConfirmation, [mbYes, mbNo], 0) <> mrYes) then
+        Exit;
+
+      if not SameFile then
+      begin
+        if SameText(FCurrentFontFile, DestinationFile) then
+          ReleaseFontPreview;
+        TFile.Copy(Dialog.FileName, DestinationFile, True);
+      end;
+
+      RelativeName := ExtractFileName(DestinationFile);
+      PopulateFontList(FWorkingDirectory);
+      ItemIndex := FFontListBox.Items.IndexOf(RelativeName);
+      if ItemIndex >= 0 then
+      begin
+        FFontListBox.ItemIndex := ItemIndex;
+        FontListBoxClick(FFontListBox);
+      end;
+    except
+      on E: Exception do
+        MessageDlg('Could not load the font:' + sLineBreak + E.Message,
+          mtError, [mbOK], 0);
+    end;
+  finally
+    Dialog.Free;
+  end;
 end;
 
 procedure TForm1.ListBox1Click(Sender: TObject);
@@ -1369,6 +1709,7 @@ begin
           StagingDirectory := '';
           FArchiveFile := Dialog.FileName;
           UpdateCaption;
+          PopulateFontList(FWorkingDirectory);
           try
             TDirectory.Delete(OldDirectory, True);
           except
