@@ -441,6 +441,7 @@ object Form1: TForm1
           ExplicitTop = 18
           ExplicitWidth = 143
           ExplicitHeight = 15
+          Layout = tlCenter
         end
         object Button1: TButton
           Left = 924

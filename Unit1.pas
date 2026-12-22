@@ -61,6 +61,8 @@ type
     procedure PopupMenuPopup(Sender: TObject);
     procedure ListBox1Click(Sender: TObject);
     procedure Panel1Resize(Sender: TObject);
+    procedure UpdateImageBackground;
+    procedure ImageBackgroundPaint(Sender: TObject);
     procedure LoadNewClick(Sender: TObject);
     procedure FontListBoxClick(Sender: TObject);
     procedure FontPanelResize(Sender: TObject);
@@ -93,6 +95,7 @@ type
     FFontFooter: TPanel;
     FFontStatus: TLabel;
     FFontLoadButton: TButton;
+    FImageBackground: TPaintBox;
     FCurrentFontFile: string;
     FCurrentFontFace: string;
     FWelcomeLabel: TLabel;
@@ -398,6 +401,10 @@ begin
   CreateFontTabControls;
   Image1.Picture.Graphic := nil;
   Label1.Caption := '';
+  FImageBackground := TPaintBox.Create(Self);
+  FImageBackground.Parent := Panel1;
+  FImageBackground.OnPaint := ImageBackgroundPaint;
+  FImageBackground.SendToBack;
   Panel1Resize(Panel1);
 
   FWorkingDirectory := TPath.Combine(TPath.GetTempPath, 'Shopreme-configurator-' + TPath.GetRandomFileName);
@@ -883,11 +890,15 @@ begin
 
   ImageFile := TPath.Combine(FWorkingDirectory, ListBox1.Items[ListBox1.ItemIndex]);
   Image1.Picture.Graphic := nil;
+  UpdateImageBackground;
   Label1.Caption := '';
   try
     Image1.Picture.LoadFromFile(ImageFile);
     if Image1.Picture.Graphic <> nil then
+    begin
       Label1.Caption := Format('Width: %dpx Height: %dpx', [Image1.Picture.Width, Image1.Picture.Height]);
+      UpdateImageBackground;
+    end;
   except
     on E: Exception do
       MessageDlg('Could not load the selected PNG:' + sLineBreak + E.Message, mtError, [mbOK], 0);
@@ -901,6 +912,115 @@ end;
 procedure TForm1.Panel1Resize(Sender: TObject);
 begin
   ListBox1.Width := (Panel1.ClientWidth * 3) div 10;
+  if FImageBackground <> nil then
+  begin
+    Panel1.Realign;
+    UpdateImageBackground;
+  end;
+end;
+
+procedure TForm1.UpdateImageBackground;
+var
+  ImageWidth, ImageHeight: Integer;
+  ClientWidth, ClientHeight: Integer;
+  AspectRatio: Double;
+  ImageRect: TRect;
+begin
+  if (FImageBackground = nil) or (Image1.Picture.Graphic = nil) then
+  begin
+    if FImageBackground <> nil then
+      FImageBackground.Visible := False;
+    Exit;
+  end;
+
+  ImageWidth := Image1.Picture.Width;
+  ImageHeight := Image1.Picture.Height;
+  ClientWidth := Image1.ClientWidth;
+  ClientHeight := Image1.ClientHeight;
+  if (ImageWidth <= 0) or (ImageHeight <= 0) or (ClientWidth <= 0) or (ClientHeight <= 0) then
+  begin
+    FImageBackground.Visible := False;
+    Exit;
+  end;
+
+  if Image1.Stretch or (Image1.Proportional and ((ImageWidth > ClientWidth) or (ImageHeight > ClientHeight))) then
+  begin
+    if Image1.Proportional then
+    begin
+      AspectRatio := ImageWidth / ImageHeight;
+      if ImageWidth > ImageHeight then
+      begin
+        ImageWidth := ClientWidth;
+        ImageHeight := Trunc(ClientWidth / AspectRatio);
+        if ImageHeight > ClientHeight then
+        begin
+          ImageHeight := ClientHeight;
+          ImageWidth := Trunc(ClientHeight * AspectRatio);
+        end;
+      end
+      else
+      begin
+        ImageHeight := ClientHeight;
+        ImageWidth := Trunc(ClientHeight * AspectRatio);
+        if ImageWidth > ClientWidth then
+        begin
+          ImageWidth := ClientWidth;
+          ImageHeight := Trunc(ClientWidth / AspectRatio);
+        end;
+      end;
+    end
+    else
+    begin
+      ImageWidth := ClientWidth;
+      ImageHeight := ClientHeight;
+    end;
+  end;
+
+  ImageRect := Rect(0, 0, ImageWidth, ImageHeight);
+  if Image1.Center then
+    OffsetRect(ImageRect, (ClientWidth - ImageWidth) div 2, (ClientHeight - ImageHeight) div 2);
+  OffsetRect(ImageRect, Image1.Left, Image1.Top);
+
+  FImageBackground.BoundsRect := ImageRect;
+  FImageBackground.Visible := True;
+  FImageBackground.Invalidate;
+end;
+
+/// <summary>
+/// Paints a checkerboard behind the transparent image preview.
+/// </summary>
+procedure TForm1.ImageBackgroundPaint(Sender: TObject);
+const
+  CellSize = 16;
+var
+  X, Y: Integer;
+  CellRect, PaintRect: TRect;
+begin
+  PaintRect := TPaintBox(Sender).ClientRect;
+  TPaintBox(Sender).Canvas.Brush.Style := bsSolid;
+  TPaintBox(Sender).Canvas.Brush.Color := clWhite;
+  TPaintBox(Sender).Canvas.FillRect(PaintRect);
+  TPaintBox(Sender).Canvas.Brush.Color := RGB(224, 224, 224);
+
+  Y := PaintRect.Top;
+  while Y < PaintRect.Bottom do
+  begin
+    X := PaintRect.Left;
+    while X < PaintRect.Right do
+    begin
+      if (((X - PaintRect.Left) div CellSize) + ((Y - PaintRect.Top) div CellSize)) mod 2 = 0 then
+      begin
+        CellRect := Rect(X, Y, X + CellSize, Y + CellSize);
+        if CellRect.Right > PaintRect.Right then
+          CellRect.Right := PaintRect.Right;
+        if CellRect.Bottom > PaintRect.Bottom then
+          CellRect.Bottom := PaintRect.Bottom;
+        TPaintBox(Sender).Canvas.FillRect(CellRect);
+      end;
+      Inc(X, CellSize);
+    end;
+    Inc(Y, CellSize);
+  end;
 end;
 
 /// <summary>
@@ -1902,8 +2022,7 @@ begin
     begin
       PreviousCursor := Screen.Cursor;
       PreviousLabelVisible := Label1.Visible;
-      StagingDirectory := TPath.Combine(TPath.GetTempPath,
-        'Shopreme-configurator-' + TPath.GetRandomFileName);
+      StagingDirectory := TPath.Combine(TPath.GetTempPath, 'Shopreme-configurator-' + TPath.GetRandomFileName);
       try
         try
           Screen.Cursor := crHourGlass;
