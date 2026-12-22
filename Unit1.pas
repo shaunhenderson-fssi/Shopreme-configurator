@@ -1499,39 +1499,84 @@ var
   NewRoot: TJsonEditorNode;
   CurrentFile: string;
   Installed: Boolean;
+  SelectedPath: TList<Integer>;
+  SelectedTreeNode: TTreeNode;
+  TreeNode: TTreeNode;
+  I: Integer;
+  ChildIndex: Integer;
 begin
   NewRoot := nil;
   Installed := False;
   CurrentFile := FCurrentFile;
+  SelectedPath := TList<Integer>.Create;
 
   try
-    NewRoot := JsonEditorModel.CreateEditorNode(ADocument, '');
-    ClearEditor;
-    FEditorRoot := NewRoot;
-    NewRoot := nil;
-    FJsonDocument := ADocument;
-    ADocument := nil;
-    Installed := True;
-    FTreeView.Items.BeginUpdate;
+    SelectedTreeNode := FTreeView.Selected;
+    while SelectedTreeNode <> nil do
+    begin
+      SelectedPath.Add(SelectedTreeNode.Index);
+      SelectedTreeNode := SelectedTreeNode.Parent;
+    end;
+    SelectedPath.Reverse;
 
     try
-      BuildTreeNode(FEditorRoot, nil);
-      if FEditorRoot.Children.Count <= MAX_INITIAL_ROOT_CHILDREN then
-        FTreeView.Items[0].Expand(False);
-    finally
-      FTreeView.Items.EndUpdate;
-    end;
-
-    FCurrentFile := CurrentFile;
-    UpdateFindMenuItem;
-    UpdateCaption;
-  except
-    NewRoot.Free;
-
-    if Installed then
+      NewRoot := JsonEditorModel.CreateEditorNode(ADocument, '');
       ClearEditor;
+      FEditorRoot := NewRoot;
+      NewRoot := nil;
+      FJsonDocument := ADocument;
+      ADocument := nil;
+      Installed := True;
+      FTreeView.Items.BeginUpdate;
 
-    raise;
+      try
+        BuildTreeNode(FEditorRoot, nil);
+        if FEditorRoot.Children.Count <= MAX_INITIAL_ROOT_CHILDREN then
+          FTreeView.Items[0].Expand(False);
+      finally
+        FTreeView.Items.EndUpdate;
+      end;
+
+      if SelectedPath.Count > 0 then
+      begin
+        TreeNode := FTreeView.Items[SelectedPath[0]];
+        for I := 1 to SelectedPath.Count - 1 do
+        begin
+          ChildIndex := SelectedPath[I];
+          if (TreeNode = nil) or (ChildIndex >= TreeNode.Count) then
+          begin
+            TreeNode := nil;
+            Break;
+          end;
+          TreeNode := TreeNode.Item[ChildIndex];
+        end;
+
+        if TreeNode <> nil then
+        begin
+          SelectedTreeNode := TreeNode.Parent;
+          while SelectedTreeNode <> nil do
+          begin
+            SelectedTreeNode.Expand(False);
+            SelectedTreeNode := SelectedTreeNode.Parent;
+          end;
+          FTreeView.Selected := TreeNode;
+          TreeNode.MakeVisible;
+        end;
+      end;
+
+      FCurrentFile := CurrentFile;
+      UpdateFindMenuItem;
+      UpdateCaption;
+    except
+      NewRoot.Free;
+
+      if Installed then
+        ClearEditor;
+
+      raise;
+    end;
+  finally
+    SelectedPath.Free;
   end;
 end;
 
@@ -1685,6 +1730,11 @@ procedure TForm1.EditValueClick(Sender: TObject);
 var
   Node: TJsonEditorNode;
   JsonText: string;
+  ColorText: string;
+  ColorDialog: TColorDialog;
+  Red: Integer;
+  Green: Integer;
+  Blue: Integer;
   UpdatedDocument: TJSONValue;
 begin
   Node := SelectedNode;
@@ -1701,7 +1751,32 @@ begin
 
   JsonText := Node.ValueText;
 
-  if not InputQuery('Edit JSON value', 'Enter a JSON value of the same type:', JsonText) then
+  if (Node.Source is TJSONString) and
+    (Length(TJSONString(Node.Source).Value) = 7) and
+    (TJSONString(Node.Source).Value[1] = '#') then
+  begin
+    ColorText := TJSONString(Node.Source).Value;
+    ColorDialog := TColorDialog.Create(Self);
+    try
+      ColorDialog.Color := clBlack;
+      if TryStrToInt('$' + Copy(ColorText, 2, 2), Red) and
+        TryStrToInt('$' + Copy(ColorText, 4, 2), Green) and
+        TryStrToInt('$' + Copy(ColorText, 6, 2), Blue) then
+        ColorDialog.Color := RGB(Red, Green, Blue);
+      ColorDialog.Options := ColorDialog.Options + [cdFullOpen];
+      if not ColorDialog.Execute then
+        Exit;
+
+      JsonText := '"' + '#' +
+        IntToHex(GetRValue(ColorDialog.Color), 2) +
+        IntToHex(GetGValue(ColorDialog.Color), 2) +
+        IntToHex(GetBValue(ColorDialog.Color), 2) + '"';
+    finally
+      ColorDialog.Free;
+    end;
+  end
+  else if not InputQuery('Edit JSON value',
+    'Enter a JSON value of the same type:', JsonText) then
     Exit;
 
   UpdatedDocument := nil;
@@ -1837,7 +1912,7 @@ begin
           FLoadingProgress.Visible := False;
           with FLoadingPanel do
           begin
-            SetBounds((ClientWidth - Width) div 2, (ClientHeight - Height) div 2, Width, Height);
+            SetBounds((Self.ClientWidth - Width) div 2, (Self.ClientHeight - Height) div 2, Width, Height);
             Visible := True;
             BringToFront;
             Repaint;

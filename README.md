@@ -53,7 +53,8 @@ JSON data. It starts with empty configuration trees and an empty image preview.
 6. Use one of these methods to edit a string, number, or boolean:
    - Double-click the value.
    - Right-click the value and choose **Edit value...**.
-7. Enter the replacement using JSON syntax. For example:
+7. For strings formatted as `#RRGGBB`, choose a color in the color picker.
+   For other values, enter the replacement using JSON syntax. For example:
    - String: `"new text"`
    - Number: `42` or `-2.75e2`
    - Boolean: `true` or `false`
