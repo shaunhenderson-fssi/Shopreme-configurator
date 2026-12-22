@@ -358,17 +358,16 @@ object Form1: TForm1
   OnCreate = FormCreate
   OnDestroy = FormDestroy
   TextHeight = 15
-  object PageControl2: TPageControl
+  object PageControl1: TPageControl
     Left = 0
     Top = 0
     Width = 1008
     Height = 709
-    ActivePage = TabSheet3
     Align = alClient
     TabOrder = 0
-    object TabSheet1: TTabSheet
+    object tsJSON: TTabSheet
       Caption = 'JSON'
-      object PageControl3: TPageControl
+      object pgJSON: TPageControl
         Left = 0
         Top = 0
         Width = 1000
@@ -379,7 +378,7 @@ object Form1: TForm1
         ExplicitHeight = 625
       end
     end
-    object TabSheet2: TTabSheet
+    object tsImages: TTabSheet
       Caption = 'Images'
       ImageIndex = 1
       object Panel1: TPanel
@@ -457,10 +456,10 @@ object Form1: TForm1
         end
       end
     end
-    object TabSheet3: TTabSheet
+    object tsStrings: TTabSheet
       Caption = 'Strings'
       ImageIndex = 2
-      object PageControl1: TPageControl
+      object pgCSV: TPageControl
         Left = 0
         Top = 0
         Width = 1000
@@ -473,7 +472,7 @@ object Form1: TForm1
         ExplicitHeight = 387
       end
     end
-    object TabSheet4: TTabSheet
+    object tsFonts: TTabSheet
       Caption = 'Fonts'
       ImageIndex = 3
     end

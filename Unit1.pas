@@ -35,13 +35,13 @@ type
     mnuSave: TMenuItem;
     Image1: TImage;
     Button1: TButton;
+    pgCSV: TPageControl;
     PageControl1: TPageControl;
-    PageControl2: TPageControl;
-    TabSheet1: TTabSheet;
-    TabSheet2: TTabSheet;
-    TabSheet3: TTabSheet;
-    TabSheet4: TTabSheet;
-    PageControl3: TPageControl;
+    tsJSON: TTabSheet;
+    tsImages: TTabSheet;
+    tsStrings: TTabSheet;
+    tsFonts: TTabSheet;
+    pgJSON: TPageControl;
     Panel1: TPanel;
     ListBox1: TListBox;
     Panel2: TPanel;
@@ -140,29 +140,29 @@ type
     procedure ResizeColumns;
   end;
 
-function ReadBigEndianWord(AStream: TStream): Word;
-var
-  Bytes: array[0..1] of Byte;
-begin
-  AStream.ReadBuffer(Bytes, SizeOf(Bytes));
-  Result := (Word(Bytes[0]) shl 8) or Bytes[1];
-end;
-
-function ReadBigEndianCardinal(AStream: TStream): Cardinal;
-var
-  Bytes: array[0..3] of Byte;
-begin
-  AStream.ReadBuffer(Bytes, SizeOf(Bytes));
-  Result := (Cardinal(Bytes[0]) shl 24) or (Cardinal(Bytes[1]) shl 16) or
-    (Cardinal(Bytes[2]) shl 8) or Bytes[3];
-end;
-
 /// <summary>
 /// Reads the font family name from a TrueType or OpenType font file.
 /// </summary>
 /// <param name="AFileName">The path to the font file.</param>
 /// <returns>The font family name.</returns>
 function FontFamilyNameFromFile(const AFileName: string): string;
+
+  function ReadBigEndianCardinal(AStream: TStream): Cardinal;
+  var
+    Bytes: array[0..3] of Byte;
+  begin
+    AStream.ReadBuffer(Bytes, SizeOf(Bytes));
+    Result := (Cardinal(Bytes[0]) shl 24) or (Cardinal(Bytes[1]) shl 16) or (Cardinal(Bytes[2]) shl 8) or Bytes[3];
+  end;
+
+  function ReadBigEndianWord(AStream: TStream): Word;
+  var
+    Bytes: array[0..1] of Byte;
+  begin
+    AStream.ReadBuffer(Bytes, SizeOf(Bytes));
+    Result := (Word(Bytes[0]) shl 8) or Bytes[1];
+  end;
+
 var
   FontStream: TFileStream;
   TableCount: Word;
@@ -209,8 +209,7 @@ begin
       end;
     end;
 
-    if (NameTableLength < 6) or
-      (UInt64(NameTableOffset) + NameTableLength > UInt64(FontStream.Size)) then
+    if (NameTableLength < 6) or (UInt64(NameTableOffset) + NameTableLength > UInt64(FontStream.Size)) then
       raise Exception.Create('The font does not contain a valid name table.');
 
     FontStream.Position := NameTableOffset + 2;
@@ -229,8 +228,8 @@ begin
       NameId := ReadBigEndianWord(FontStream);
       NameLength := ReadBigEndianWord(FontStream);
       NameOffset := ReadBigEndianWord(FontStream);
-      if (NameId <> 1) or (NameLength = 0) or
-        (UInt64(StringOffset) + NameOffset + NameLength > NameTableLength) then
+
+      if (NameId <> 1) or (NameLength = 0) or (UInt64(StringOffset) + NameOffset + NameLength > NameTableLength) then
         Continue;
 
       if (PlatformId = 0) or (PlatformId = 3) then
@@ -250,11 +249,13 @@ begin
       SetLength(NameBytes, NameLength);
       FontStream.Position := NameTableOffset + StringOffset + NameOffset;
       FontStream.ReadBuffer(NameBytes[0], NameLength);
+
       if (PlatformId = 0) or (PlatformId = 3) then
         NameValue := TEncoding.BigEndianUnicode.GetString(NameBytes)
       else
         NameValue := TEncoding.ANSI.GetString(NameBytes);
       NameValue := Trim(NameValue);
+
       if NameValue <> '' then
       begin
         Result := NameValue;
@@ -302,7 +303,8 @@ function EncodeCSVField(const AValue: string): string;
 begin
   if (Pos(';', AValue) > 0) or (Pos('"', AValue) > 0) or
     (Pos(#13, AValue) > 0) or (Pos(#10, AValue) > 0) or
-    (AValue <> Trim(AValue)) then
+    (AValue <> Trim(AValue)) 
+  then
     Result := '"' + StringReplace(AValue, '"', '""', [rfReplaceAll]) + '"'
   else
     Result := AValue;
@@ -331,7 +333,7 @@ begin
   FJsonTabs := TObjectList<TJsonEditorTab>.Create(True);
   FTreeView := nil;
   FActiveJsonTab := nil;
-  PageControl3.OnChange := JsonPageControlChange;
+  pgJSON.OnChange := JsonPageControlChange;
 
   EditMenu := TMenuItem.Create(MainMenu1);
   EditMenu.Caption := '&Edit';
@@ -401,9 +403,9 @@ begin
   FWorkingDirectory := TPath.Combine(TPath.GetTempPath, 'Shopreme-configurator-' + TPath.GetRandomFileName);
   TDirectory.CreateDirectory(FWorkingDirectory);
 
-  PageControl3.Visible := False;
+  pgJSON.Visible := False;
   FWelcomeLabel := TLabel.Create(Self);
-  FWelcomeLabel.Parent := TabSheet1;
+  FWelcomeLabel.Parent := tsJSON;
   FWelcomeLabel.Align := alClient;
   FWelcomeLabel.Alignment := taCenter;
   FWelcomeLabel.Layout := tlCenter;
@@ -416,7 +418,7 @@ begin
     'Shopreme Management Console > Portable scanners > Manage styling';
   FWelcomeLabel.BringToFront;
 
-  PageControl2.ActivePage := TabSheet1;
+  PageControl1.ActivePage := tsJSON;
 end;
 
 /// <summary>
@@ -430,13 +432,13 @@ begin
   FJsonTabs.Free;
   FCSVGrids.Free;
   FCSVFileNames.Free;
+
   if FWorkingDirectory <> '' then
     try
       TDirectory.Delete(FWorkingDirectory, True);
     except
       on E: Exception do
-        MessageDlg('Could not remove the temporary workspace:' +
-          sLineBreak + E.Message, mtWarning, [mbOK], 0);
+        MessageDlg('Could not remove the temporary workspace:' + sLineBreak + E.Message, mtWarning, [mbOK], 0);
     end;
 end;
 
@@ -460,6 +462,7 @@ begin
       FTreeView.Items.EndUpdate;
     end;
   end;
+
   OldEditorRoot := FEditorRoot;
   FEditorRoot := nil;
   OldJsonDocument := FJsonDocument;
@@ -559,9 +562,9 @@ end;
 procedure TForm1.ClearJsonTabs;
 begin
   StoreActiveEditor;
-  PageControl3.OnChange := nil;
-  while PageControl3.PageCount > 0 do
-    PageControl3.Pages[0].Free;
+  pgJSON.OnChange := nil;
+  while pgJSON.PageCount > 0 do
+    pgJSON.Pages[0].Free;
   FActiveJsonTab := nil;
   FTreeView := nil;
   FEditorRoot := nil;
@@ -595,12 +598,12 @@ procedure TForm1.JsonPageControlChange(Sender: TObject);
 var
   JsonTab: TJsonEditorTab;
 begin
-  if PageControl3.ActivePage = nil then
+  if pgJSON.ActivePage = nil then
     Exit;
 
   for JsonTab in FJsonTabs do
   begin
-    if JsonTab.TabSheet = PageControl3.ActivePage then
+    if JsonTab.TabSheet = pgJSON.ActivePage then
     begin
       ActivateJsonTab(JsonTab);
       Exit;
@@ -631,8 +634,7 @@ begin
   ListBox1.Items.BeginUpdate;
   try
     ListBox1.Clear;
-    for FileName in TDirectory.GetFiles(ADirectory, '*.png',
-      TSearchOption.soAllDirectories) do
+    for FileName in TDirectory.GetFiles(ADirectory, '*.png', TSearchOption.soAllDirectories) do
     begin
       RelativeName := ExtractRelativePath(
         IncludeTrailingPathDelimiter(ExpandFileName(ADirectory)),
@@ -653,7 +655,7 @@ end;
 procedure TForm1.CreateFontTabControls;
 begin
   FFontFooter := TPanel.Create(Self);
-  FFontFooter.Parent := TabSheet4;
+  FFontFooter.Parent := tsFonts;
   FFontFooter.Align := alBottom;
   FFontFooter.Height := 41;
   FFontFooter.TabOrder := 1;
@@ -672,7 +674,7 @@ begin
   FFontLoadButton.OnClick := LoadFontClick;
 
   FFontPanel := TPanel.Create(Self);
-  FFontPanel.Parent := TabSheet4;
+  FFontPanel.Parent := tsFonts;
   FFontPanel.Align := alClient;
   FFontPanel.OnResize := FontPanelResize;
   FFontPanel.TabOrder := 0;
@@ -824,8 +826,7 @@ var
 begin
   if FWorkingDirectory = '' then
   begin
-    MessageDlg('Open a workspace before loading a font.', mtInformation,
-      [mbOK], 0);
+    MessageDlg('Open a workspace before loading a font.', mtInformation, [mbOK], 0);
     Exit;
   end;
 
@@ -833,15 +834,13 @@ begin
   try
     try
       Dialog.Filter := 'Font files (*.ttf;*.otf)|*.ttf;*.otf';
-      Dialog.DefaultExt := 'ttf';
+      Dialog.DefaultExt := 'otf';
       Dialog.Options := Dialog.Options + [ofFileMustExist];
       if not Dialog.Execute then
         Exit;
 
-      DestinationFile := TPath.Combine(FWorkingDirectory,
-        ExtractFileName(Dialog.FileName));
-      SameFile := SameText(ExpandFileName(Dialog.FileName),
-        ExpandFileName(DestinationFile));
+      DestinationFile := TPath.Combine(FWorkingDirectory, ExtractFileName(Dialog.FileName));
+      SameFile := SameText(ExpandFileName(Dialog.FileName), ExpandFileName(DestinationFile));
       if TFile.Exists(DestinationFile) and not SameFile and
         (MessageDlg('A font with this file name already exists. Replace it?',
           mtConfirmation, [mbYes, mbNo], 0) <> mrYes) then
@@ -864,8 +863,7 @@ begin
       end;
     except
       on E: Exception do
-        MessageDlg('Could not load the font:' + sLineBreak + E.Message,
-          mtError, [mbOK], 0);
+        MessageDlg('Could not load the font:' + sLineBreak + E.Message, mtError, [mbOK], 0);
     end;
   finally
     Dialog.Free;
@@ -883,19 +881,16 @@ begin
   if (ListBox1.ItemIndex < 0) or (FWorkingDirectory = '') then
     Exit;
 
-  ImageFile := TPath.Combine(FWorkingDirectory,
-    ListBox1.Items[ListBox1.ItemIndex]);
+  ImageFile := TPath.Combine(FWorkingDirectory, ListBox1.Items[ListBox1.ItemIndex]);
   Image1.Picture.Graphic := nil;
   Label1.Caption := '';
   try
     Image1.Picture.LoadFromFile(ImageFile);
     if Image1.Picture.Graphic <> nil then
-      Label1.Caption := Format('Width: %dpx Height: %dpx',
-        [Image1.Picture.Width, Image1.Picture.Height]);
+      Label1.Caption := Format('Width: %dpx Height: %dpx', [Image1.Picture.Width, Image1.Picture.Height]);
   except
     on E: Exception do
-      MessageDlg('Could not load the selected PNG:' + sLineBreak +
-        E.Message, mtError, [mbOK], 0);
+      MessageDlg('Could not load the selected PNG:' + sLineBreak + E.Message, mtError, [mbOK], 0);
   end;
 end;
 
@@ -974,30 +969,27 @@ begin
   JSONFiles := TStringList.Create;
   try
     JSONFiles.Sorted := True;
-    for FileName in TDirectory.GetFiles(ADirectory, '*',
-      TSearchOption.soAllDirectories) do
+    for FileName in TDirectory.GetFiles(ADirectory, '*', TSearchOption.soAllDirectories) do
       if SameText(ExtractFileExt(FileName), '.json') then
         JSONFiles.Add(FileName);
 
     for FileName in JSONFiles do
     begin
-      Parsed := TJSONObject.ParseJSONValue(
-        TFile.ReadAllText(FileName, TEncoding.UTF8));
+      Parsed := TJSONObject.ParseJSONValue(TFile.ReadAllText(FileName, TEncoding.UTF8));
       if Parsed = nil then
-        raise Exception.CreateFmt('The JSON file "%s" is invalid.',
-          [ExtractFileName(FileName)]);
+        raise Exception.CreateFmt('The JSON file "%s" is invalid.', [ExtractFileName(FileName)]);
       Parsed.Free;
     end;
 
     ClearJsonTabs;
-    PageControl3.OnChange := nil;
+    pgJSON.OnChange := nil;
     try
       for FileName in JSONFiles do
       begin
         JsonTab := TJsonEditorTab.Create;
         FJsonTabs.Add(JsonTab);
-        JsonTab.TabSheet := TTabSheet.Create(PageControl3);
-        JsonTab.TabSheet.PageControl := PageControl3;
+        JsonTab.TabSheet := TTabSheet.Create(pgJSON);
+        JsonTab.TabSheet.PageControl := pgJSON;
         RelativeName := ExtractRelativePath(
           IncludeTrailingPathDelimiter(ExpandFileName(ADirectory)),
           ExpandFileName(FileName));
@@ -1018,19 +1010,19 @@ begin
         TreeView.OnDblClick := EditValueClick;
         TreeView.PopupMenu := FPopupMenu;
 
-        PageControl3.ActivePage := JsonTab.TabSheet;
+        pgJSON.ActivePage := JsonTab.TabSheet;
         ActivateJsonTab(JsonTab);
         LoadJson(FileName);
       end;
     finally
-      PageControl3.OnChange := JsonPageControlChange;
+      pgJSON.OnChange := JsonPageControlChange;
     end;
     if FJsonTabs.Count > 0 then
     begin
-      PageControl3.ActivePage := FJsonTabs[0].TabSheet;
+      pgJSON.ActivePage := FJsonTabs[0].TabSheet;
       ActivateJsonTab(FJsonTabs[0]);
     end;
-    PageControl2.ActivePage := TabSheet1;
+    PageControl1.ActivePage := tsJSON;
     LoadCSVFiles(ADirectory);
   finally
     JSONFiles.Free;
@@ -1056,8 +1048,8 @@ var
 begin
   FCSVGrids.Clear;
   FCSVFileNames.Clear;
-  while PageControl1.PageCount > 0 do
-    PageControl1.Pages[0].Free;
+  while pgCSV.PageCount > 0 do
+    pgCSV.Pages[0].Free;
 
   CSVFiles := TDirectory.GetFiles(ADirectory, '*', TSearchOption.soAllDirectories);
   for FileName in CSVFiles do
@@ -1077,8 +1069,8 @@ begin
           Fields.QuoteChar := '"';
           Fields.DelimitedText := Lines[0];
 
-          TabSheet := TTabSheet.Create(PageControl1);
-          TabSheet.PageControl := PageControl1;
+          TabSheet := TTabSheet.Create(pgCSV);
+          TabSheet.PageControl := pgCSV;
           RelativeName := ExtractRelativePath(
             IncludeTrailingPathDelimiter(ExpandFileName(ADirectory)),
             ExpandFileName(FileName));
@@ -1103,9 +1095,7 @@ begin
               Continue;
             Fields.DelimitedText := Lines[I];
             if Fields.Count <> Grid.ColCount then
-              raise Exception.CreateFmt(
-                'The CSV file "%s" has an invalid number of columns on line %d.',
-                [ExtractFileName(FileName), I + 1]);
+              raise Exception.CreateFmt('The CSV file "%s" has an invalid number of columns on line %d.', [ExtractFileName(FileName), I + 1]);
             Grid.RowCount := Row + 1;
             for Column := 0 to Grid.ColCount - 1 do
               Grid.Cells[Column, Row] := Fields[Column];
@@ -1160,6 +1150,7 @@ begin
             IsEmptyRow := False;
             Break;
           end;
+
         if not IsEmptyRow then
           Break;
         Dec(LastRow);
@@ -1173,6 +1164,7 @@ begin
         begin
           if Column > 0 then
             RowText := RowText + ';';
+
           RowText := RowText + EncodeCSVField(Grid.Cells[Column, Row]);
         end;
         Lines.Add(RowText);
@@ -1265,7 +1257,6 @@ var
   TreeNode: TTreeNode;
   Child: TJsonEditorNode;
   DisplayName: string;
-  ProgressPercent: Integer;
 begin
   if AParent = nil then
     if ANode.Source is TJSONObject then
@@ -1275,9 +1266,9 @@ begin
     else
       DisplayName := ANode.ValueText
   else if ANode.Source is TJSONObject then
-    DisplayName := ANode.Key + ': ' + CURLY_BRACE
+    DisplayName := ANode.Key// + ': ' + CURLY_BRACE
   else if ANode.Source is TJSONArray then
-    DisplayName := ANode.Key + ': ' + SQUARE_BRACKET
+    DisplayName := ANode.Key// + ': ' + SQUARE_BRACKET
   else
     DisplayName := ANode.Key + ': ' + ANode.ValueText;
 
@@ -1285,20 +1276,7 @@ begin
   TreeNode.Data := ANode;
 
   if FLoadingPanel.Visible and (FTotalTreeNodes > 0) then
-  begin
     Inc(FBuiltTreeNodes);
-    ProgressPercent := Trunc((FBuiltTreeNodes * 100.0) / FTotalTreeNodes);
-    if ProgressPercent > 99 then
-      ProgressPercent := 99;
-
-    if (ProgressPercent >= FLoadingProgress.Position + 10) or
-      (ProgressPercent = 99) then
-    begin
-      FLoadingProgress.Position := ProgressPercent;
-      FLoadingLabel.Caption := Format('Loading: %d%%', [ProgressPercent]);
-      FLoadingPanel.Update;
-    end;
-  end;
 
   for Child in ANode.Children do
     BuildTreeNode(Child, TreeNode);
@@ -1412,9 +1390,9 @@ begin
 
     if Match <> nil then
     begin
-      PageControl2.ActivePage := TabSheet1;
+      PageControl1.ActivePage := tsJSON;
       ActivateJsonTab(TargetJsonTab);
-      PageControl3.ActivePage := TargetJsonTab.TabSheet;
+      pgJSON.ActivePage := TargetJsonTab.TabSheet;
       TreeNode := nil;
       for I := 0 to FTreeView.Items.Count - 1 do
         if FTreeView.Items[I].Data = Match then
@@ -1446,8 +1424,7 @@ begin
       if SearchKeys then
       begin
         for Column := 0 to Grid.ColCount - 1 do
-          if Pos(UpperCase(SearchText),
-            UpperCase(Grid.Cells[Column, 0])) > 0 then
+          if Pos(UpperCase(SearchText), UpperCase(Grid.Cells[Column, 0])) > 0 then
           begin
             GridColumn := Column;
             GridRow := 0;
@@ -1469,8 +1446,7 @@ begin
         for Row := 1 to Grid.RowCount - 1 do
         begin
           for Column := 1 to Grid.ColCount - 1 do
-            if Pos(UpperCase(SearchText),
-              UpperCase(Grid.Cells[Column, Row])) > 0 then
+            if Pos(UpperCase(SearchText), UpperCase(Grid.Cells[Column, Row])) > 0 then
             begin
               GridColumn := Column;
               GridRow := Row;
@@ -1486,8 +1462,8 @@ begin
 
     if FoundCSV then
     begin
-      PageControl2.ActivePage := TabSheet3;
-      PageControl1.ActivePage := Grid.Parent as TTabSheet;
+      PageControl1.ActivePage := tsStrings;
+      pgCSV.ActivePage := Grid.Parent as TTabSheet;
       Grid.Col := GridColumn;
       Grid.Row := GridRow;
       Grid.SetFocus;
@@ -1671,14 +1647,14 @@ begin
 
   JsonNode := TJsonEditorNode(Node.Data);
   if JsonNode.Source is TJSONNumber then
-    Sender.Canvas.Font.Color := clPurple
+    Sender.Canvas.Font.Color := clRed
   else if JsonNode.Source is TJSONString then
     Sender.Canvas.Font.Color := clBlue
   else if JsonNode.Source is TJSONBool then
     if TJSONBool(JsonNode.Source).AsBoolean then
-      Sender.Canvas.Font.Color := clGreen
+      Sender.Canvas.Font.Color := clGreen //true
     else
-      Sender.Canvas.Font.Color := clRed;
+      Sender.Canvas.Font.Color := clGray; //false
 end;
 
 /// <summary>
@@ -1859,12 +1835,13 @@ begin
           Label1.Visible := False;
           FLoadingLabel.Caption := 'Extracting and preparing ZIP...';
           FLoadingProgress.Visible := False;
-          FLoadingPanel.SetBounds((ClientWidth - FLoadingPanel.Width) div 2,
-            (ClientHeight - FLoadingPanel.Height) div 2,
-            FLoadingPanel.Width, FLoadingPanel.Height);
-          FLoadingPanel.Visible := True;
-          FLoadingPanel.BringToFront;
-          FLoadingPanel.Repaint;
+          with FLoadingPanel do
+          begin
+            SetBounds((ClientWidth - Width) div 2, (ClientHeight - Height) div 2, Width, Height);
+            Visible := True;
+            BringToFront;
+            Repaint;
+          end;
           TDirectory.CreateDirectory(StagingDirectory);
 
           Archive := TZipFile.Create;
@@ -1880,13 +1857,13 @@ begin
               EntryName := StringReplace(EntryName, '/', '\', [rfReplaceAll]);
               if (EntryName = '') or (Pos(':', EntryName) > 0) or
                 (Pos(#0, EntryName) > 0) or
-                (TFileAttribute.faSymLink in Header.FileAttributes) then
+                (TFileAttribute.faSymLink in Header.FileAttributes) 
+              then
                 raise Exception.Create('The ZIP contains an unsafe entry.');
 
               EntryPath := TPath.GetFullPath(
                 TPath.Combine(StagingDirectory, EntryName));
-              if not SameText(Copy(EntryPath, 1, Length(RootPrefix)),
-                RootPrefix) then
+              if not SameText(Copy(EntryPath, 1, Length(RootPrefix)), RootPrefix) then
                 raise Exception.Create('The ZIP contains an unsafe entry.');
             end;
             Archive.ExtractAll(StagingDirectory);
@@ -1903,7 +1880,8 @@ begin
           UpdateCaption;
           PopulateFontList(FWorkingDirectory);
           FWelcomeLabel.Visible := False;
-          PageControl3.Visible := True;
+          pgJSON.Visible := True;
+
           try
             TDirectory.Delete(OldDirectory, True);
           except
