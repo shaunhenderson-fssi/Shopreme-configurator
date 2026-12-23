@@ -99,6 +99,7 @@ type
     FFontStatus: TLabel;
     FFontLoadButton: TButton;
     FImageBackground: TPaintBox;
+    FCartPreview: TPaintBox;
     FCurrentFontFile: string;
     FCurrentFontFace: string;
     FWelcomeLabel: TLabel;
@@ -123,6 +124,8 @@ type
     function SelectedNode: TJsonEditorNode;
     procedure LoadJson(const AFileName: string);
     procedure RefreshEditor(var ADocument: TJSONValue);
+    procedure UpdateCartPreview;
+    procedure CartPreviewPaint(Sender: TObject);
   end;
 
 var
@@ -145,6 +148,51 @@ type
   public
     procedure ResizeColumns;
   end;
+
+function JsonValueAtPath(AValue: TJSONValue;
+  const APath: array of string): TJSONValue;
+var
+  Segment: string;
+  ItemIndex: Integer;
+begin
+  Result := AValue;
+  for Segment in APath do
+  begin
+    if Result is TJSONObject then
+      Result := TJSONObject(Result).GetValue(Segment)
+    else if (Result is TJSONArray) and TryStrToInt(Segment, ItemIndex) and
+      (ItemIndex >= 0) and (ItemIndex < TJSONArray(Result).Count) then
+      Result := TJSONArray(Result).Items[ItemIndex]
+    else
+      Exit(nil);
+
+    if Result = nil then
+      Exit;
+  end;
+end;
+
+function JsonColorAtPath(AValue: TJSONValue;
+  const APath: array of string; out AColor: TColor): Boolean;
+var
+  ColorValue: TJSONValue;
+  ColorText: string;
+  Red, Green, Blue: Integer;
+begin
+  Result := False;
+  ColorValue := JsonValueAtPath(AValue, APath);
+  if not (ColorValue is TJSONString) then
+    Exit;
+
+  ColorText := TJSONString(ColorValue).Value;
+  if (Length(ColorText) <> 7) or (ColorText[1] <> '#') or
+    not TryStrToInt('$' + Copy(ColorText, 2, 2), Red) or
+    not TryStrToInt('$' + Copy(ColorText, 4, 2), Green) or
+    not TryStrToInt('$' + Copy(ColorText, 6, 2), Blue) then
+    Exit;
+
+  AColor := RGB(Red, Green, Blue);
+  Result := True;
+end;
 
 /// <summary>
 /// Reads the font family name from a TrueType or OpenType font file.
@@ -404,6 +452,13 @@ begin
   CreateFontTabControls;
   Image1.Picture.Graphic := nil;
   Label1.Caption := '';
+  imgPreview.Align := alClient;
+  imgPreview.SendToBack;
+  FCartPreview := TPaintBox.Create(Self);
+  FCartPreview.Parent := pnlPreview;
+  FCartPreview.Align := alClient;
+  FCartPreview.OnPaint := CartPreviewPaint;
+  FCartPreview.BringToFront;
   FImageBackground := TPaintBox.Create(Self);
   FImageBackground.Parent := Panel1;
   FImageBackground.OnPaint := ImageBackgroundPaint;
@@ -564,6 +619,7 @@ begin
 
   UpdateFindMenuItem;
   UpdateCaption;
+  UpdateCartPreview;
 end;
 
 /// <summary>
@@ -582,6 +638,7 @@ begin
   FCurrentFile := '';
   FJsonTabs.Clear;
   UpdateFindMenuItem;
+  UpdateCartPreview;
 end;
 
 /// <summary>
@@ -1692,6 +1749,7 @@ begin
       FCurrentFile := CurrentFile;
       UpdateFindMenuItem;
       UpdateCaption;
+      UpdateCartPreview;
     except
       NewRoot.Free;
 
@@ -1758,6 +1816,7 @@ begin
     FCurrentFile := AFileName;
     UpdateFindMenuItem;
     UpdateCaption;
+    UpdateCartPreview;
   except
     NewRoot.Free;
     Parsed.Free;
@@ -1767,6 +1826,340 @@ begin
 
     raise;
   end;
+end;
+
+procedure TForm1.UpdateCartPreview;
+begin
+  if FCartPreview = nil then
+    Exit;
+
+  FCartPreview.Visible := (FJsonDocument <> nil) and
+    SameText(ExtractFileName(FCurrentFile), 'appstyleconfig.json');
+  FCartPreview.Invalidate;
+end;
+
+procedure TForm1.CartPreviewPaint(Sender: TObject);
+const
+  ProductNames: array[0..3] of string = (
+    'PALMOLIVE SHOWER GEL ANTISTRESS 500ML(4)',
+    'JOHNSONS BABY SHAMPOO 200ML (8)',
+    'DINE PULLED MENU GRAVY CHICKEN 85G',
+    'WHITTAKERS CHUNKS CREAMY MILK 50G');
+  OldPrices: array[0..3] of string = ('$13.58', '$6.89', '$3.38', '$3.49');
+  CurrentPrices: array[0..3] of string = ('$8.97', '$5.99', '$3.14', '$3.49');
+  Quantities: array[0..3] of string = ('2', '1', '2', '1');
+  Thumbnails: array[0..3] of string = ('P', 'J', 'D', 'W');
+var
+  Canvas: TCanvas;
+  ScreenRect, CardRect, ThumbnailRect, TitleRect, PriceRect: TRect;
+  QuantityRect, ActionBarRect, SavingsRect, PayRect, TextRect: TRect;
+  ScreenColorTop, ScreenColorBottom, PatternColor: TColor;
+  QuantityColor, QuantitySurfaceColor, QuantityStrokeColor: TColor;
+  SavingsColor, SavingsTextColor, PayColor, PayTextColor: TColor;
+  ProductIndex, X, Y, RowHeight, RowGap, ActionBarHeight: Integer;
+  ThumbnailWidth, QuantityWidth, QuantityHeight, ActiveWidth: Integer;
+  SavingsWidth, AvailableWidth, ButtonHeight, CornerSize: Integer;
+  OldPriceWidth, SavedDC: Integer;
+  ScreenRegion: HRGN;
+  ErrorPath: string;
+
+  function RequireColor(const ADisplayName: string;
+    const APath: array of string; out AColor: TColor): Boolean;
+  begin
+    Result := JsonColorAtPath(FJsonDocument, APath, AColor);
+    if not Result then
+      ErrorPath := ADisplayName;
+  end;
+
+  procedure DrawUnavailable;
+  var
+    PreviousDC: Integer;
+  begin
+    PreviousDC := SaveDC(Canvas.Handle);
+    Canvas.Brush.Style := bsSolid;
+    Canvas.Brush.Color := clWhite;
+    Canvas.Pen.Color := clWhite;
+    Canvas.RoundRect(ScreenRect.Left, ScreenRect.Top, ScreenRect.Right,
+      ScreenRect.Bottom, 18, 18);
+    Canvas.Font.Name := 'Segoe UI';
+    Canvas.Font.Size := 9;
+    Canvas.Font.Color := clRed;
+    TextRect := Rect(ScreenRect.Left + 12, ScreenRect.Top + 12,
+      ScreenRect.Right - 12, ScreenRect.Bottom - 12);
+    SetBkMode(Canvas.Handle, TRANSPARENT);
+    DrawText(Canvas.Handle, PChar('Preview unavailable: invalid or missing ' +
+      ErrorPath), -1, TextRect, DT_LEFT or DT_WORDBREAK or DT_NOPREFIX);
+    if PreviousDC <> 0 then
+      RestoreDC(Canvas.Handle, PreviousDC);
+  end;
+
+  procedure DrawVerticalGradient(const ARect: TRect;
+    ATopColor, ABottomColor: TColor);
+  var
+    LineIndex, LineCount, Red, Green, Blue: Integer;
+  begin
+    LineCount := ARect.Bottom - ARect.Top;
+    if LineCount <= 0 then
+      Exit;
+    for LineIndex := 0 to LineCount - 1 do
+    begin
+      Red := GetRValue(ATopColor) +
+        MulDiv(GetRValue(ABottomColor) - GetRValue(ATopColor),
+          LineIndex, Max(1, LineCount - 1));
+      Green := GetGValue(ATopColor) +
+        MulDiv(GetGValue(ABottomColor) - GetGValue(ATopColor),
+          LineIndex, Max(1, LineCount - 1));
+      Blue := GetBValue(ATopColor) +
+        MulDiv(GetBValue(ABottomColor) - GetBValue(ATopColor),
+          LineIndex, Max(1, LineCount - 1));
+      Canvas.Pen.Color := RGB(Red, Green, Blue);
+      Canvas.MoveTo(ARect.Left, ARect.Top + LineIndex);
+      Canvas.LineTo(ARect.Right, ARect.Top + LineIndex);
+    end;
+  end;
+
+  procedure DrawMinus(const ARect: TRect);
+  var
+    CenterY: Integer;
+  begin
+    CenterY := (ARect.Top + ARect.Bottom) div 2;
+    Canvas.Pen.Color := PayTextColor;
+    Canvas.Pen.Width := 2;
+    Canvas.MoveTo(ARect.Left + 8, CenterY);
+    Canvas.LineTo(ARect.Right - 8, CenterY);
+    Canvas.Pen.Width := 1;
+  end;
+
+  procedure DrawTrash(const ARect: TRect);
+  var
+    CenterX, CenterY: Integer;
+  begin
+    CenterX := (ARect.Left + ARect.Right) div 2;
+    CenterY := (ARect.Top + ARect.Bottom) div 2;
+    Canvas.Pen.Color := PayTextColor;
+    Canvas.Pen.Width := 1;
+    Canvas.MoveTo(CenterX - 5, CenterY - 5);
+    Canvas.LineTo(CenterX + 5, CenterY - 5);
+    Canvas.MoveTo(CenterX - 3, CenterY - 7);
+    Canvas.LineTo(CenterX + 3, CenterY - 7);
+    Canvas.MoveTo(CenterX - 2, CenterY - 9);
+    Canvas.LineTo(CenterX + 2, CenterY - 9);
+    Canvas.Brush.Style := bsClear;
+    Canvas.Rectangle(CenterX - 4, CenterY - 4, CenterX + 4, CenterY + 7);
+    Canvas.MoveTo(CenterX - 1, CenterY - 2);
+    Canvas.LineTo(CenterX - 1, CenterY + 4);
+    Canvas.MoveTo(CenterX + 2, CenterY - 2);
+    Canvas.LineTo(CenterX + 2, CenterY + 4);
+  end;
+
+begin
+  if not FCartPreview.Visible or (FJsonDocument = nil) then
+    Exit;
+
+  Canvas := TPaintBox(Sender).Canvas;
+  ScreenRect := Rect((TPaintBox(Sender).ClientWidth * 35) div 368,
+    (TPaintBox(Sender).ClientHeight * 104) div 693,
+    (TPaintBox(Sender).ClientWidth * 328) div 368,
+    (TPaintBox(Sender).ClientHeight * 574) div 693);
+  if (ScreenRect.Right <= ScreenRect.Left) or
+    (ScreenRect.Bottom <= ScreenRect.Top) then
+    Exit;
+
+  ErrorPath := '';
+  if not RequireColor('style.components.cart.background.backgroundColors[0]',
+      ['style', 'components', 'cart', 'background', 'backgroundColors', '0'],
+      ScreenColorTop) or
+    not RequireColor('style.components.cart.background.backgroundColors[1]',
+      ['style', 'components', 'cart', 'background', 'backgroundColors', '1'],
+      ScreenColorBottom) or
+    not RequireColor('style.components.cart.background.shapesColors[0]',
+      ['style', 'components', 'cart', 'background', 'shapesColors', '0'],
+      PatternColor) or
+    not RequireColor('style.components.cart.quantityButton.decrementButtonStyle.backgroundColor',
+      ['style', 'components', 'cart', 'quantityButton', 'decrementButtonStyle', 'backgroundColor'],
+      QuantityColor) or
+    not RequireColor('style.components.cart.productItem.quantityButton.surface.backgroundColor',
+      ['style', 'components', 'cart', 'productItem', 'quantityButton', 'surface', 'backgroundColor'],
+      QuantitySurfaceColor) or
+    not RequireColor('style.components.cart.productItem.quantityButton.surface.strokeColor',
+      ['style', 'components', 'cart', 'productItem', 'quantityButton', 'surface', 'strokeColor'],
+      QuantityStrokeColor) or
+    not RequireColor('style.colors.primaryLight',
+      ['style', 'colors', 'primaryLight'], SavingsColor) or
+    not RequireColor('style.colors.onPrimaryLight',
+      ['style', 'colors', 'onPrimaryLight'], SavingsTextColor) or
+    not RequireColor('style.colors.primary',
+      ['style', 'colors', 'primary'], PayColor) or
+    not RequireColor('style.colors.onPrimary',
+      ['style', 'colors', 'onPrimary'], PayTextColor) then
+  begin
+    DrawUnavailable;
+    Exit;
+  end;
+
+  SavedDC := SaveDC(Canvas.Handle);
+  ScreenRegion := CreateRoundRectRgn(ScreenRect.Left, ScreenRect.Top,
+    ScreenRect.Right, ScreenRect.Bottom, 20, 20);
+  if ScreenRegion <> 0 then
+    SelectClipRgn(Canvas.Handle, ScreenRegion);
+
+  Canvas.Pen.Style := psSolid;
+  SetBkMode(Canvas.Handle, TRANSPARENT);
+  DrawVerticalGradient(ScreenRect, ScreenColorTop, ScreenColorBottom);
+  Canvas.Pen.Color := PatternColor;
+  Canvas.Pen.Width := 1;
+  Canvas.Brush.Style := bsClear;
+  Y := ScreenRect.Top + 14;
+  while Y < ScreenRect.Bottom do
+  begin
+    X := ScreenRect.Left + 12 + ((Y div 24) mod 2) * 12;
+    while X < ScreenRect.Right do
+    begin
+      Canvas.Ellipse(X, Y, X + 7, Y + 7);
+      Canvas.MoveTo(X + 10, Y + 3);
+      Canvas.LineTo(X + 17, Y + 3);
+      Inc(X, 36);
+    end;
+    Inc(Y, 32);
+  end;
+
+  RowHeight := Max(1, (ScreenRect.Bottom - ScreenRect.Top) * 23 div 100);
+  RowGap := Max(3, (ScreenRect.Bottom - ScreenRect.Top) * 2 div 100);
+  ActionBarHeight := Max(42, (ScreenRect.Bottom - ScreenRect.Top) * 15 div 100);
+  ThumbnailWidth := Max(28, (ScreenRect.Right - ScreenRect.Left) * 21 div 100);
+  QuantityWidth := Max(48, (ScreenRect.Right - ScreenRect.Left) * 24 div 100);
+  QuantityHeight := Max(23, RowHeight * 31 div 100);
+  CornerSize := Max(6, RowHeight div 5);
+
+  for ProductIndex := 0 to High(ProductNames) do
+  begin
+    CardRect := Rect(ScreenRect.Left + 8,
+      ScreenRect.Top + 8 + ProductIndex * (RowHeight + RowGap),
+      ScreenRect.Right - 8,
+      ScreenRect.Top + 8 + ProductIndex * (RowHeight + RowGap) + RowHeight);
+    Canvas.Brush.Style := bsSolid;
+    Canvas.Brush.Color := clWhite;
+    Canvas.Pen.Color := clWhite;
+    Canvas.RoundRect(CardRect.Left, CardRect.Top, CardRect.Right,
+      CardRect.Bottom, CornerSize, CornerSize);
+
+    ThumbnailRect := Rect(CardRect.Left + 8, CardRect.Top + 8,
+      CardRect.Left + 8 + ThumbnailWidth,
+      CardRect.Bottom - 8);
+    Canvas.Brush.Color := clWhite;
+    Canvas.Pen.Color := PatternColor;
+    Canvas.RoundRect(ThumbnailRect.Left, ThumbnailRect.Top,
+      ThumbnailRect.Right, ThumbnailRect.Bottom, 9, 9);
+    Canvas.Font.Name := 'Segoe UI';
+    Canvas.Font.Size := 13;
+    Canvas.Font.Style := [fsBold];
+    Canvas.Font.Color := QuantityColor;
+    TextRect := ThumbnailRect;
+    DrawText(Canvas.Handle, PChar(Thumbnails[ProductIndex]), -1, TextRect,
+      DT_CENTER or DT_VCENTER or DT_SINGLELINE or DT_NOPREFIX);
+
+    TitleRect := Rect(ThumbnailRect.Right + 6, CardRect.Top + 7,
+      CardRect.Right - 7, CardRect.Bottom - QuantityHeight - 15);
+    Canvas.Font.Size := 9;
+    Canvas.Font.Style := [fsBold];
+    Canvas.Font.Color := clBlack;
+    DrawText(Canvas.Handle, PChar(ProductNames[ProductIndex]), -1, TitleRect,
+      DT_LEFT or DT_WORDBREAK or DT_END_ELLIPSIS or DT_NOPREFIX);
+
+    PriceRect := Rect(ThumbnailRect.Right + 6,
+      CardRect.Bottom - QuantityHeight - 9,
+      CardRect.Left + (CardRect.Right - CardRect.Left) * 57 div 100,
+      CardRect.Bottom - 5);
+    Canvas.Font.Size := 8;
+    Canvas.Font.Style := [fsBold];
+    Canvas.Font.Color := clGray;
+    Canvas.Brush.Style := bsClear;
+    Canvas.TextOut(PriceRect.Left, PriceRect.Top, OldPrices[ProductIndex]);
+    OldPriceWidth := Canvas.TextWidth(OldPrices[ProductIndex]);
+    Canvas.Pen.Color := clGray;
+    Canvas.MoveTo(PriceRect.Left, PriceRect.Top + Canvas.TextHeight('0') div 2);
+    Canvas.LineTo(PriceRect.Left + OldPriceWidth,
+      PriceRect.Top + Canvas.TextHeight('0') div 2);
+    Canvas.Font.Size := 10;
+    Canvas.Font.Color := clBlack;
+    Canvas.TextOut(PriceRect.Left + OldPriceWidth + 4, PriceRect.Top - 1,
+      CurrentPrices[ProductIndex]);
+
+    QuantityRect := Rect(CardRect.Right - QuantityWidth - 7,
+      CardRect.Bottom - QuantityHeight - 7, CardRect.Right - 7,
+      CardRect.Bottom - 7);
+    Canvas.Brush.Style := bsSolid;
+    Canvas.Brush.Color := QuantitySurfaceColor;
+    Canvas.Pen.Color := QuantityStrokeColor;
+    Canvas.RoundRect(QuantityRect.Left, QuantityRect.Top, QuantityRect.Right,
+      QuantityRect.Bottom, 9, 9);
+    ActiveWidth := (QuantityRect.Right - QuantityRect.Left) div 2;
+    Canvas.Brush.Color := QuantityColor;
+    Canvas.Pen.Color := QuantityColor;
+    Canvas.RoundRect(QuantityRect.Left, QuantityRect.Top,
+      QuantityRect.Left + ActiveWidth, QuantityRect.Bottom, 9, 9);
+    TextRect := Rect(QuantityRect.Left, QuantityRect.Top,
+      QuantityRect.Left + ActiveWidth, QuantityRect.Bottom);
+    if ProductIndex = 1 then
+      DrawTrash(TextRect)
+    else
+      DrawMinus(TextRect);
+    TextRect := Rect(QuantityRect.Left + ActiveWidth, QuantityRect.Top,
+      QuantityRect.Right, QuantityRect.Bottom);
+    Canvas.Font.Size := 9;
+    Canvas.Font.Style := [fsBold];
+    Canvas.Font.Color := clBlack;
+    DrawText(Canvas.Handle, PChar(Quantities[ProductIndex]), -1, TextRect,
+      DT_CENTER or DT_VCENTER or DT_SINGLELINE or DT_NOPREFIX);
+  end;
+
+  ActionBarRect := Rect(ScreenRect.Left, ScreenRect.Bottom - ActionBarHeight,
+    ScreenRect.Right, ScreenRect.Bottom + 2);
+  Canvas.Brush.Color := clWhite;
+  Canvas.Pen.Color := clWhite;
+  Canvas.RoundRect(ActionBarRect.Left, ActionBarRect.Top,
+    ActionBarRect.Right, ActionBarRect.Bottom, 22, 22);
+  ButtonHeight := Max(28, ActionBarHeight - 17);
+  AvailableWidth := ScreenRect.Right - ScreenRect.Left - 24;
+  SavingsWidth := (AvailableWidth - 6) * 39 div 100;
+  SavingsRect := Rect(ScreenRect.Left + 12,
+    ActionBarRect.Top + (ActionBarHeight - ButtonHeight) div 2,
+    ScreenRect.Left + 12 + SavingsWidth,
+    ActionBarRect.Top + (ActionBarHeight - ButtonHeight) div 2 + ButtonHeight);
+  PayRect := Rect(SavingsRect.Right + 6, SavingsRect.Top,
+    ScreenRect.Right - 12, SavingsRect.Bottom);
+
+  Canvas.Brush.Color := SavingsColor;
+  Canvas.Pen.Color := SavingsColor;
+  Canvas.RoundRect(SavingsRect.Left, SavingsRect.Top, SavingsRect.Right,
+    SavingsRect.Bottom, 20, 20);
+  Canvas.Font.Name := 'Segoe UI';
+  Canvas.Font.Size := 8;
+  Canvas.Font.Style := [fsBold];
+  Canvas.Font.Color := SavingsTextColor;
+  TextRect := SavingsRect;
+  InflateRect(TextRect, -5, -2);
+  DrawText(Canvas.Handle, PChar('Savings' + sLineBreak + '$5.75'), -1,
+    TextRect, DT_CENTER or DT_VCENTER or DT_WORDBREAK or DT_NOPREFIX);
+
+  Canvas.Brush.Color := PayColor;
+  Canvas.Pen.Color := PayColor;
+  Canvas.RoundRect(PayRect.Left, PayRect.Top, PayRect.Right, PayRect.Bottom,
+    20, 20);
+  Canvas.Font.Size := 9;
+  Canvas.Font.Style := [fsBold];
+  Canvas.Font.Color := PayTextColor;
+  TextRect := PayRect;
+  InflateRect(TextRect, -4, 0);
+  DrawText(Canvas.Handle, PChar('Pay $22.48'), -1, TextRect,
+    DT_CENTER or DT_VCENTER or DT_SINGLELINE or DT_NOPREFIX);
+
+  if SavedDC <> 0 then
+    RestoreDC(Canvas.Handle, SavedDC);
+  if SavedDC = 0 then
+    SelectClipRgn(Canvas.Handle, 0);
+  if ScreenRegion <> 0 then
+    DeleteObject(ScreenRegion);
 end;
 
 /// <summary>

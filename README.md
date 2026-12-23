@@ -5,7 +5,8 @@ saving Shopreme configuration ZIP archives on Windows. It is built with Delphi a
 VCL, and presents the JSON configurations in an expandable tree.
 
 The application is intended for configuration files and other human-readable
-JSON data. It starts with empty configuration trees and an empty image preview.
+JSON data. It starts with empty configuration trees and a built-in handheld
+preview; the sample cart appears when an `appstyleconfig.json` is open.
 
 ## Features
 
@@ -15,6 +16,12 @@ JSON data. It starts with empty configuration trees and an empty image preview.
   tree views when a ZIP is opened.
 - List PNG files from the extracted ZIP and preview the selected image with its
   pixel dimensions.
+- Preview a sample cart on the built-in handheld, using cart and button colors
+  from the active `appstyleconfig.json`. Editing those colors refreshes the
+  preview.
+- Use illustrative product names, prices, and thumbnail initials in the cart
+  preview; product content and product images are not supplied by the style
+  configuration.
 - Show a wait message and busy cursor while preparing a file, with progress
   while building its tree.
 - Browse objects and nested arrays in a tree view.
@@ -29,11 +36,14 @@ JSON data. It starts with empty configuration trees and an empty image preview.
 
 ## Using the application
 
-1. Start `Shopreme_configurator.exe`. Both configuration trees, the image list,
-   and the image preview are empty.
+1. Start `Shopreme_configurator.exe`. The configuration trees and image list
+    are empty; the handheld preview shows no cart until an AppStyle
+    configuration is loaded.
 2. Choose **File > Open ZIP...** to select a `.zip` workspace. The archive is
    extracted into a temporary working folder, both configurations are loaded
-   from its root, and its PNG files are listed for preview. Select a PNG to
+   from its root, and its PNG files are listed for preview. The built-in
+   handheld displays a sample cart styled from `appstyleconfig.json`; changes
+   to the cart's configured colors are reflected immediately. Select a PNG to
    display it and its width and height in pixels. The archive name appears in
    the window caption.
 3. Select a tree view to work with that configuration. **File > Save ZIP**
