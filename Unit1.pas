@@ -10,6 +10,7 @@ interface
 
 uses
   Winapi.Windows, Winapi.Messages, System.SysUtils, System.Classes,
+  System.Math,
   System.Generics.Collections, System.JSON, System.IOUtils, System.UITypes,
   System.Zip,
   JsonEditorModel,
@@ -46,6 +47,8 @@ type
     ListBox1: TListBox;
     Panel2: TPanel;
     Label1: TLabel;
+    pnlPreview: TPanel;
+    imgPreview: TImage;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure mnuOpenClick(Sender: TObject);
@@ -1137,11 +1140,13 @@ begin
     finally
       pgJSON.OnChange := JsonPageControlChange;
     end;
+
     if FJsonTabs.Count > 0 then
     begin
       pgJSON.ActivePage := FJsonTabs[0].TabSheet;
       ActivateJsonTab(FJsonTabs[0]);
     end;
+
     PageControl1.ActivePage := tsJSON;
     LoadCSVFiles(ADirectory);
   finally
@@ -1803,6 +1808,19 @@ end;
 /// <param name="State">The state of the tree node.</param>
 /// <param name="DefaultDraw">A value indicating whether to use the default drawing behavior.</param>
 procedure TForm1.TreeViewCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState; var DefaultDraw: Boolean);
+  function convertColor(const ColorText: string): TColor;
+  var
+    Red, Green, Blue: Integer;
+  begin
+    if LowerCase(ColorText) = '#ffffff' then
+      Exit(clBlack);
+
+    Red   := StrToIntDef('$' + Copy(ColorText, 2, 2), 0);
+    Green := StrToIntDef('$' + Copy(ColorText, 4, 2), 0);
+    Blue  := StrToIntDef('$' + Copy(ColorText, 6, 2), 0);
+
+    Result := RGB(Red, Green, Blue);
+  end;
 var
   JsonNode: TJsonEditorNode;
 begin
@@ -1814,7 +1832,12 @@ begin
   if JsonNode.Source is TJSONNumber then
     Sender.Canvas.Font.Color := clRed
   else if JsonNode.Source is TJSONString then
-    Sender.Canvas.Font.Color := clBlue
+  begin
+    if (Length(TJSONString(JsonNode.Source).Value) = 7) and (TJSONString(JsonNode.Source).Value[1] = '#') then
+      Sender.Canvas.Font.Color := convertColor(TJSONString(JsonNode.Source).Value)
+    else
+      Sender.Canvas.Font.Color := clBlue;
+  end
   else if JsonNode.Source is TJSONBool then
     if TJSONBool(JsonNode.Source).AsBoolean then
       Sender.Canvas.Font.Color := clGreen //true
@@ -1852,9 +1875,7 @@ var
   JsonText: string;
   ColorText: string;
   ColorDialog: TColorDialog;
-  Red: Integer;
-  Green: Integer;
-  Blue: Integer;
+  Red, Green, Blue: Integer;
   UpdatedDocument: TJSONValue;
 begin
   Node := SelectedNode;
@@ -1871,23 +1892,22 @@ begin
 
   JsonText := Node.ValueText;
 
-  if (Node.Source is TJSONString) and
-    (Length(TJSONString(Node.Source).Value) = 7) and
-    (TJSONString(Node.Source).Value[1] = '#') then
+  //color picker for hex color values
+  if (Node.Source is TJSONString) and (Length(TJSONString(Node.Source).Value) = 7) and (TJSONString(Node.Source).Value[1] = '#') then
   begin
     ColorText := TJSONString(Node.Source).Value;
     ColorDialog := TColorDialog.Create(Self);
     try
       ColorDialog.Color := clBlack;
       if TryStrToInt('$' + Copy(ColorText, 2, 2), Red) and
-        TryStrToInt('$' + Copy(ColorText, 4, 2), Green) and
-        TryStrToInt('$' + Copy(ColorText, 6, 2), Blue) then
+         TryStrToInt('$' + Copy(ColorText, 4, 2), Green) and
+         TryStrToInt('$' + Copy(ColorText, 6, 2), Blue) then
         ColorDialog.Color := RGB(Red, Green, Blue);
       ColorDialog.Options := ColorDialog.Options + [cdFullOpen];
       if not ColorDialog.Execute then
         Exit;
 
-      JsonText := '"' + '#' +
+      JsonText := '"#' +
         IntToHex(GetRValue(ColorDialog.Color), 2) +
         IntToHex(GetGValue(ColorDialog.Color), 2) +
         IntToHex(GetBValue(ColorDialog.Color), 2) + '"';
@@ -1895,8 +1915,7 @@ begin
       ColorDialog.Free;
     end;
   end
-  else if not InputQuery('Edit JSON value',
-    'Enter a JSON value of the same type:', JsonText) then
+  else if not InputQuery('Edit JSON value', 'Enter a JSON value of the same type:', JsonText) then
     Exit;
 
   UpdatedDocument := nil;

@@ -17,15 +17,11 @@ type
     destructor Destroy; override;
   end;
 
-function CreateEditorNode(ASource: TJSONValue;
-  const AKey: string): TJsonEditorNode;
+function CreateEditorNode(ASource: TJSONValue; const AKey: string): TJsonEditorNode;
 function BuildJson(ANode: TJsonEditorNode): TJSONValue;
-function BuildJsonWithValue(ARoot, ANode: TJsonEditorNode;
-  const AValueText: string): TJSONValue;
-function BuildJsonWithArrayItem(ARoot, AArrayNode: TJsonEditorNode;
-  const AValueText: string): TJSONValue;
-function BuildJsonWithoutArrayItem(ARoot, AArrayNode: TJsonEditorNode;
-  AItemIndex: Integer): TJSONValue;
+function BuildJsonWithValue(ARoot, ANode: TJsonEditorNode; const AValueText: string): TJSONValue;
+function BuildJsonWithArrayItem(ARoot, AArrayNode: TJsonEditorNode; const AValueText: string): TJSONValue;
+function BuildJsonWithoutArrayItem(ARoot, AArrayNode: TJsonEditorNode; AItemIndex: Integer): TJSONValue;
 procedure SaveJsonFile(ARoot: TJsonEditorNode; const AFileName: string);
 
 implementation
@@ -37,7 +33,13 @@ begin
   Source := ASource;
   Children := TObjectList<TJsonEditorNode>.Create(True);
   if not ((ASource is TJSONObject) or (ASource is TJSONArray)) then
-    ValueText := ASource.ToJSON;
+  begin
+    if not (ASource is TJSONNumber) and (ASource is TJSONString) then
+      //ValueText := ASource.ToJSON;
+      ValueText := '"' + TJSONString(ASource).Value + '"' //decodes unicode characters e.g. "\u00b7" becomes "·"
+    else 
+      ValueText := TJSONString(ASource).Value;
+  end;
 end;
 
 destructor TJsonEditorNode.Destroy;
@@ -56,12 +58,10 @@ begin
   try
     if ASource is TJSONObject then
       for Pair in TJSONObject(ASource) do
-        Result.Children.Add(CreateEditorNode(Pair.JsonValue,
-          Pair.JsonString.Value))
+        Result.Children.Add(CreateEditorNode(Pair.JsonValue, Pair.JsonString.Value))
     else if ASource is TJSONArray then
       for I := 0 to TJSONArray(ASource).Count - 1 do
-        Result.Children.Add(CreateEditorNode(TJSONArray(ASource).Items[I],
-          '[' + IntToStr(I) + ']'));
+        Result.Children.Add(CreateEditorNode(TJSONArray(ASource).Items[I], '[' + IntToStr(I) + ']'));
   except
     Result.Free;
     raise;
@@ -111,19 +111,17 @@ begin
     if (ParsedValue = nil) or
       ((ANode.Source is TJSONString) and not (ParsedValue is TJSONString)) or
       ((ANode.Source is TJSONNumber) and not (ParsedValue is TJSONNumber)) or
-      ((ANode.Source is TJSONBool) and not (ParsedValue is TJSONBool)) or
-      ((ANode.Source is TJSONNull) and not (ParsedValue is TJSONNull)) then
+      ((ANode.Source is TJSONBool)   and not (ParsedValue is TJSONBool)) or
+      ((ANode.Source is TJSONNull)   and not (ParsedValue is TJSONNull)) then
     begin
       ParsedValue.Free;
-      raise Exception.CreateFmt('"%s" must contain a valid JSON %s.',
-        [ANode.Key, ExpectedType]);
+      raise Exception.CreateFmt('"%s" must contain a valid JSON %s.', [ANode.Key, ExpectedType]);
     end;
     Result := ParsedValue;
   end;
 end;
 
-function FindJsonValue(ANode, ATargetNode: TJsonEditorNode;
-  AJsonValue: TJSONValue): TJSONValue;
+function FindJsonValue(ANode, ATargetNode: TJsonEditorNode; AJsonValue: TJSONValue): TJSONValue;
 var
   I: Integer;
   ChildJsonValue: TJSONValue;
@@ -147,14 +145,12 @@ begin
   end;
 end;
 
-function BuildJsonWithValue(ARoot, ANode: TJsonEditorNode;
-  const AValueText: string): TJSONValue;
+function BuildJsonWithValue(ARoot, ANode: TJsonEditorNode; const AValueText: string): TJSONValue;
 var
   OldValueText: string;
 begin
   if (ANode = nil) or
-    not ((ANode.Source is TJSONString) or (ANode.Source is TJSONNumber) or
-         (ANode.Source is TJSONBool)) then
+    not ((ANode.Source is TJSONString) or (ANode.Source is TJSONNumber) or (ANode.Source is TJSONBool)) then
     raise Exception.Create('Only string, number, and boolean values can be edited.');
 
   OldValueText := ANode.ValueText;
@@ -177,8 +173,7 @@ begin
 
   NewItem := TJSONObject.ParseJSONValue(AValueText);
   if NewItem = nil then
-    raise Exception.Create(
-      'Enter a valid JSON value (for example, "text", 42, true, null, [], or {}).');
+    raise Exception.Create('Enter a valid JSON value (for example, "text", 42, true, null, [], or {}).');
   try
     Result := BuildJson(ARoot);
     try
